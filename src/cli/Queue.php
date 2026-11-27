@@ -30,17 +30,17 @@ abstract class Queue extends BaseQueue implements BootstrapInterface
      * @event WorkerEvent that is triggered when the worker is started.
      * @since 2.0.2
      */
-    public const EVENT_WORKER_START = 'workerStart';
+    public const string EVENT_WORKER_START = 'workerStart';
     /**
      * @event WorkerEvent that is triggered each iteration between requests to queue.
      * @since 2.0.3
      */
-    public const EVENT_WORKER_LOOP = 'workerLoop';
+    public const string EVENT_WORKER_LOOP = 'workerLoop';
     /**
      * @event WorkerEvent that is triggered when the worker is stopped.
      * @since 2.0.2
      */
-    public const EVENT_WORKER_STOP = 'workerStop';
+    public const string EVENT_WORKER_STOP = 'workerStop';
 
     /**
      * @var array|string

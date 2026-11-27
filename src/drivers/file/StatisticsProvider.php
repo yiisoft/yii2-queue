@@ -82,7 +82,7 @@ class StatisticsProvider extends BaseObject implements
     {
         /** @var array{lastId:int} $data */
         $data = $this->getIndexData();
-        $total = isset($data['lastId']) ? $data['lastId'] : 0;
+        $total = $data['lastId'] ?? 0;
         return $total - $this->getDelayedCount() - $this->getWaitingCount();
     }
 

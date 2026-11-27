@@ -31,35 +31,35 @@ abstract class Queue extends Component
     /**
      * @event PushEvent
      */
-    public const EVENT_BEFORE_PUSH = 'beforePush';
+    public const string EVENT_BEFORE_PUSH = 'beforePush';
     /**
      * @event PushEvent
      */
-    public const EVENT_AFTER_PUSH = 'afterPush';
+    public const string EVENT_AFTER_PUSH = 'afterPush';
     /**
      * @event ExecEvent
      */
-    public const EVENT_BEFORE_EXEC = 'beforeExec';
+    public const string EVENT_BEFORE_EXEC = 'beforeExec';
     /**
      * @event ExecEvent
      */
-    public const EVENT_AFTER_EXEC = 'afterExec';
+    public const string EVENT_AFTER_EXEC = 'afterExec';
     /**
      * @event ExecEvent
      */
-    public const EVENT_AFTER_ERROR = 'afterError';
+    public const string EVENT_AFTER_ERROR = 'afterError';
     /**
      * @see Queue::isWaiting()
      */
-    public const STATUS_WAITING = 1;
+    public const int STATUS_WAITING = 1;
     /**
      * @see Queue::isReserved()
      */
-    public const STATUS_RESERVED = 2;
+    public const int STATUS_RESERVED = 2;
     /**
      * @see Queue::isDone()
      */
-    public const STATUS_DONE = 3;
+    public const int STATUS_DONE = 3;
 
     /**
      * @var bool whether to enable strict job type control.
