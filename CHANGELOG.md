@@ -5,6 +5,7 @@ Yii2 Queue Extension Change Log
 ---
 
 - Bug #593: Fix "Started" message missing from `--verbose` output (@tonitomystery)
+- Enh: Improve PHP 8.3 type declarations and resolve all PHPStan findings without baseline suppressions (@s1lver)
 
 
 3.0.1 November 26, 2026

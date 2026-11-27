@@ -21,19 +21,23 @@ class M170601155600Priority extends Migration
 {
     public string $tableName = '{{%queue}}';
 
-    public function up(): void
+    public function up(): bool
     {
         $this->addColumn(
             $this->tableName,
             'priority',
-            $this->integer()->unsigned()->notNull()->defaultValue(1024)->after('delay')
+            (string) $this->integer()->unsigned()->notNull()->defaultValue(1024)->after('delay')
         );
         $this->createIndex('priority', $this->tableName, 'priority');
+
+        return true;
     }
 
-    public function down(): void
+    public function down(): bool
     {
         $this->dropIndex('priority', $this->tableName);
         $this->dropColumn($this->tableName, 'priority');
+
+        return true;
     }
 }

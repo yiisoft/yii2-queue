@@ -68,7 +68,7 @@ abstract class Queue extends Component
      */
     public bool $strictJobType = true;
     /**
-     * @var SerializerInterface|array|string
+     * @var SerializerInterface|array<string, mixed>|string
      */
     public string|array|SerializerInterface $serializer = PhpSerializer::class;
     /**
@@ -247,7 +247,7 @@ abstract class Queue extends Component
      * Unserializes.
      *
      * @param string $serialized message
-     * @return array pair of a job and error that
+     * @return array{JobInterface|null, Throwable|null} pair of a job and error that
      */
     public function unserializeMessage(string $serialized): array
     {
@@ -319,7 +319,6 @@ abstract class Queue extends Component
 
     private function getSerializer(): SerializerInterface
     {
-        /** @psalm-var SerializerInterface */
         return Instance::ensure($this->serializer, SerializerInterface::class);
     }
 }

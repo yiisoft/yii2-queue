@@ -36,6 +36,7 @@ final class QueueTest extends CliTestCase
     {
         $job = $this->createSimpleJob();
         $id = $this->getQueue()->push($job);
+        $this->assertNotNull($id);
         $isWaiting = $this->getQueue()->isWaiting($id);
         $this->runProcess(['php', 'yii', 'queue/run']);
         $isDone = $this->getQueue()->isDone($id);
@@ -151,6 +152,21 @@ final class QueueTest extends CliTestCase
         $this->assertFileDoesNotExist($this->getQueue()->path . "/job$id.data");
     }
 
+    public function testRunAfterRemovingFirstDelayedJob(): void
+    {
+        $queue = $this->getQueue();
+        $removedId = $queue->delay(1)->push($this->createSimpleJob());
+        $this->assertIsInt($removedId);
+        $job = $this->createSimpleJob();
+        $queue->delay(1)->push($job);
+
+        $this->assertTrue($queue->remove($removedId));
+        sleep(1);
+        $queue->run(false);
+
+        $this->assertFileExists($job->getFileName());
+    }
+
     public function testWaitingCount(): void
     {
         $this->getQueue()->push($this->createSimpleJob());
@@ -189,22 +205,19 @@ final class QueueTest extends CliTestCase
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->fileQueue;
+        return $this->getQueueComponent('fileQueue', Queue::class);
     }
 
     private function getStatistics(): StatisticsProvider
     {
-        $statistics = $this->getQueue()->getStatisticsProvider();
-        $this->assertInstanceOf(StatisticsProvider::class, $statistics);
-
-        return $statistics;
+        return $this->getQueue()->getStatisticsProvider();
     }
 
     protected function tearDown(): void
     {
         $this->getQueue()->messageHandler = null;
         parent::tearDown();
-        foreach (glob(Yii::getAlias('@runtime/queue/*')) as $fileName) {
+        foreach ((glob(Yii::getAlias('@runtime/queue/*')) ?: []) as $fileName) {
             if (is_file($fileName)) {
                 unlink($fileName);
             }

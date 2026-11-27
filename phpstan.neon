@@ -4,7 +4,7 @@ includes:
 parameters:
   phpVersion:
     min: 80300
-    max: 80500
+    max: 80600
   level: 8
   dynamicConstantNames:
     - YII_ENABLE_ERROR_HANDLER

@@ -20,7 +20,7 @@ use yii\queue\RetryableJobInterface;
 /**
  * Retry Job.
  *
- * @property-read bool|string $fileName
+ * @property-read string $fileName
  * @property-read int $ttr Time to reserve in seconds.
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
@@ -35,9 +35,9 @@ class RetryJob extends BaseObject implements RetryableJobInterface
         throw new Exception('Planned error.');
     }
 
-    public function getFileName(): bool|string
+    public function getFileName(): string
     {
-        return Yii::getAlias("@runtime/job-$this->uid.lock");
+        return Yii::getAlias("@runtime/job-$this->uid.lock", true);
     }
 
     public function getTtr(): int

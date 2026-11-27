@@ -10,7 +10,9 @@ declare(strict_types=1);
 
 namespace yii\queue\db\migrations;
 
+use yii\db\Connection;
 use yii\db\Migration;
+use yii\di\Instance;
 
 /**
  * Example of migration for queue message storage.
@@ -21,17 +23,21 @@ class M211218163000JobQueueSize extends Migration
 {
     public string $tableName = '{{%queue}}';
 
-    public function up(): void
+    public function up(): bool
     {
-        if ($this->db->driverName === 'mysql') {
+        if (Instance::ensure($this->db, Connection::class)->driverName === 'mysql') {
             $this->alterColumn($this->tableName, 'job', 'LONGBLOB NOT NULL');
         }
+
+        return true;
     }
 
-    public function down(): void
+    public function down(): bool
     {
-        if ($this->db->driverName === 'mysql') {
-            $this->alterColumn($this->tableName, 'job', $this->binary()->notNull());
+        if (Instance::ensure($this->db, Connection::class)->driverName === 'mysql') {
+            $this->alterColumn($this->tableName, 'job', (string) $this->binary()->notNull());
         }
+
+        return true;
     }
 }

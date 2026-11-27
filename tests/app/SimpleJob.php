@@ -18,7 +18,7 @@ use yii\queue\Queue;
 /**
  * Simple Job.
  *
- * @property-read bool|string $fileName
+ * @property-read string $fileName
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */
@@ -31,8 +31,8 @@ class SimpleJob extends BaseObject implements JobInterface
         file_put_contents($this->getFileName(), '');
     }
 
-    public function getFileName(): bool|string
+    public function getFileName(): string
     {
-        return Yii::getAlias("@runtime/job-$this->uid.lock");
+        return Yii::getAlias("@runtime/job-$this->uid.lock", true);
     }
 }

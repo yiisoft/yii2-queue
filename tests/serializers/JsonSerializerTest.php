@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 namespace tests\serializers;
 
+use Yii;
 use yii\base\InvalidConfigException;
 use yii\queue\serializers\JsonSerializer;
 use yii\queue\serializers\SerializerInterface;
@@ -24,6 +25,25 @@ final class JsonSerializerTest extends TestCase
     protected function createSerializer(): SerializerInterface
     {
         return new JsonSerializer();
+    }
+
+    public function testResolvesContainerAlias(): void
+    {
+        $alias = 'queue-json-serializer-test-object';
+        Yii::$container->set($alias, TestObject::class);
+        try {
+            $result = $this->createSerializer()->unserialize('{"class":"' . $alias . '","foo":42}');
+            $this->assertInstanceOf(TestObject::class, $result);
+            $this->assertSame(42, $result->foo);
+        } finally {
+            Yii::$container->clear($alias);
+        }
+    }
+
+    public function testRejectsInvalidClassName(): void
+    {
+        $this->expectException(InvalidConfigException::class);
+        $this->createSerializer()->unserialize('{"class":42}');
     }
 
     public function testInvalidArrayKey(): void

@@ -10,7 +10,7 @@ declare(strict_types=1);
 
 /**
  * @var View $this
- * @var array $jobs
+ * @var list<array<string, mixed>> $jobs
  */
 
 use yii\helpers\Html;
@@ -38,7 +38,7 @@ $styles = [
         <table class="table">
             <tr>
                 <th>Sender</th>
-                <td><?= Html::encode($job['sender']) ?></td>
+                <td><?= Html::encode($job['sender'] ?? '') ?></td>
             </tr>
             <?php if (isset($job['id'])): ?>
                 <tr>

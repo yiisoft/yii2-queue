@@ -10,7 +10,9 @@ declare(strict_types=1);
 
 namespace yii\queue\db\migrations;
 
+use yii\db\Connection;
 use yii\db\Migration;
+use yii\di\Instance;
 
 /**
  * Example of migration for queue message storage.
@@ -21,16 +23,16 @@ class M170509001400Retry extends Migration
 {
     public string $tableName = '{{%queue}}';
 
-    public function up(): void
+    public function up(): bool
     {
-        if ($this->db->driverName !== 'sqlite') {
+        if (Instance::ensure($this->db, Connection::class)->driverName !== 'sqlite') {
             $this->renameColumn($this->tableName, 'created_at', 'pushed_at');
-            $this->addColumn($this->tableName, 'ttr', $this->integer()->notNull()->after('pushed_at'));
+            $this->addColumn($this->tableName, 'ttr', (string) $this->integer()->notNull()->after('pushed_at'));
             $this->renameColumn($this->tableName, 'timeout', 'delay');
             $this->dropIndex('started_at', $this->tableName);
             $this->renameColumn($this->tableName, 'started_at', 'reserved_at');
             $this->createIndex('reserved_at', $this->tableName, 'reserved_at');
-            $this->addColumn($this->tableName, 'attempt', $this->integer()->after('reserved_at'));
+            $this->addColumn($this->tableName, 'attempt', (string) $this->integer()->after('reserved_at'));
             $this->renameColumn($this->tableName, 'finished_at', 'done_at');
         } else {
             $this->dropTable($this->tableName);
@@ -48,11 +50,13 @@ class M170509001400Retry extends Migration
             $this->createIndex('channel', $this->tableName, 'channel');
             $this->createIndex('reserved_at', $this->tableName, 'reserved_at');
         }
+
+        return true;
     }
 
-    public function down(): void
+    public function down(): bool
     {
-        if ($this->db->driverName !== 'sqlite') {
+        if (Instance::ensure($this->db, Connection::class)->driverName !== 'sqlite') {
             $this->renameColumn($this->tableName, 'done_at', 'finished_at');
             $this->dropColumn($this->tableName, 'attempt');
             $this->dropIndex('reserved_at', $this->tableName);
@@ -75,5 +79,7 @@ class M170509001400Retry extends Migration
             $this->createIndex('channel', $this->tableName, 'channel');
             $this->createIndex('started_at', $this->tableName, 'started_at');
         }
+
+        return true;
     }
 }

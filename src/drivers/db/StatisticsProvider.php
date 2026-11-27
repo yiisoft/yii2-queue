@@ -51,13 +51,12 @@ class StatisticsProvider extends BaseObject implements
      */
     public function getWaitingCount(): int
     {
-        /** @psalm-var \yii\db\Connection $this->queue->db */
         return (int) (new Query())
             ->from($this->queue->tableName)
             ->andWhere(['channel' => $this->queue->channel])
             ->andWhere(['reserved_at' => null])
             ->andWhere(['delay' => 0])
-            ->count('*', $this->queue->db);
+            ->count('*', $this->queue->getConnection());
     }
 
     /**
@@ -65,13 +64,12 @@ class StatisticsProvider extends BaseObject implements
      */
     public function getDelayedCount(): int
     {
-        /** @psalm-var \yii\db\Connection $this->queue->db */
         return (int) (new Query())
             ->from($this->queue->tableName)
             ->andWhere(['channel' => $this->queue->channel])
             ->andWhere(['reserved_at' => null])
             ->andWhere(['>', 'delay', 0])
-            ->count('*', $this->queue->db);
+            ->count('*', $this->queue->getConnection());
     }
 
     /**
@@ -79,13 +77,12 @@ class StatisticsProvider extends BaseObject implements
      */
     public function getReservedCount(): int
     {
-        /** @psalm-var \yii\db\Connection $this->queue->db */
         return (int) (new Query())
             ->from($this->queue->tableName)
             ->andWhere(['channel' => $this->queue->channel])
             ->andWhere('[[reserved_at]] is not null')
             ->andWhere(['done_at' => null])
-            ->count('*', $this->queue->db);
+            ->count('*', $this->queue->getConnection());
     }
 
     /**
@@ -93,11 +90,10 @@ class StatisticsProvider extends BaseObject implements
      */
     public function getDoneCount(): int
     {
-        /** @psalm-var \yii\db\Connection $this->queue->db */
         return (int) (new Query())
             ->from($this->queue->tableName)
             ->andWhere(['channel' => $this->queue->channel])
             ->andWhere('[[done_at]] is not null')
-            ->count('*', $this->queue->db);
+            ->count('*', $this->queue->getConnection());
     }
 }

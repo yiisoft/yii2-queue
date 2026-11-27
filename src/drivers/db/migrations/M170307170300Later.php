@@ -21,17 +21,21 @@ class M170307170300Later extends Migration
 {
     public string $tableName = '{{%queue}}';
 
-    public function up(): void
+    public function up(): bool
     {
         $this->addColumn(
             $this->tableName,
             'timeout',
-            $this->integer()->defaultValue(0)->notNull()->after('created_at')
+            (string) $this->integer()->defaultValue(0)->notNull()->after('created_at')
         );
+
+        return true;
     }
 
-    public function down(): void
+    public function down(): bool
     {
         $this->dropColumn($this->tableName, 'timeout');
+
+        return true;
     }
 }

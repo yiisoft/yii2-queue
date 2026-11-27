@@ -19,14 +19,14 @@ $lockName = md5($command);
 
 $mysql = new PDO(
     sprintf('mysql:host=%s;dbname=%s', getenv('MYSQL_HOST'), getenv('MYSQL_DATABASE')),
-    getenv('MYSQL_USER'),
-    getenv('MYSQL_PASSWORD')
+    (string) getenv('MYSQL_USER'),
+    (string) getenv('MYSQL_PASSWORD')
 );
 
 // Waiting a lock for the command
 $query = $mysql->prepare('SELECT GET_LOCK(?, -1)');
 $query->execute([$lockName]);
-if (!$query->fetch(PDO::FETCH_NUM)[0]) {
+if (!(($query->fetch(PDO::FETCH_NUM) ?: [])[0] ?? false)) {
     echo basename(__FILE__) . ': cannot get the lock.' . PHP_EOL;
     exit(1);
 }
@@ -37,7 +37,7 @@ passthru($command, $exitCode);
 // Releases the lock
 $query = $mysql->prepare('SELECT RELEASE_LOCK(?)');
 $query->execute([$lockName]);
-if (!$query->fetch(PDO::FETCH_NUM)[0]) {
+if (!(($query->fetch(PDO::FETCH_NUM) ?: [])[0] ?? false)) {
     echo basename(__FILE__) . ': cannot release the lock.' . PHP_EOL;
     exit(1);
 }

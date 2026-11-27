@@ -23,6 +23,21 @@ abstract class TestCase extends \tests\TestCase
 {
     abstract protected function getQueue(): Queue;
 
+    /**
+     * @template T of Queue
+     * @param class-string<T> $class
+     * @return T
+     */
+    protected function getQueueComponent(string $id, string $class): Queue
+    {
+        $app = Yii::$app;
+        $this->assertNotNull($app);
+        $queue = $app->get($id);
+        $this->assertInstanceOf($class, $queue);
+
+        return $queue;
+    }
+
     protected function createSimpleJob(): SimpleJob
     {
         return new SimpleJob([
@@ -64,7 +79,7 @@ abstract class TestCase extends \tests\TestCase
     protected function tearDown(): void
     {
         // Removes temp job files
-        foreach (glob(Yii::getAlias('@runtime/job-*.lock')) as $fileName) {
+        foreach ((glob(Yii::getAlias('@runtime/job-*.lock')) ?: []) as $fileName) {
             unlink($fileName);
         }
 

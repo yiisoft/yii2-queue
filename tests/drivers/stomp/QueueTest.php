@@ -12,7 +12,6 @@ namespace tests\drivers\stomp;
 
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
-use Yii;
 use yii\base\NotSupportedException;
 use yii\queue\stomp\Queue;
 
@@ -43,11 +42,12 @@ final class QueueTest extends CliTestCase
         $this->expectException(NotSupportedException::class);
 
         $id = $this->getQueue()->push($this->createSimpleJob());
+        $this->assertNotNull($id);
         $this->getQueue()->isWaiting($id);
     }
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->stompQueue;
+        return $this->getQueueComponent('stompQueue', Queue::class);
     }
 }

@@ -13,7 +13,6 @@ namespace tests\drivers\sqs;
 use Aws\Sqs\Exception\SqsException;
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
-use Yii;
 use yii\queue\sqs\Queue;
 
 /**
@@ -67,6 +66,6 @@ final class FifoQueueTest extends CliTestCase
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->sqsFifoQueue;
+        return $this->getQueueComponent('sqsFifoQueue', Queue::class);
     }
 }

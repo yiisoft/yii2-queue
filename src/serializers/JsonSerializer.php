@@ -85,7 +85,7 @@ class JsonSerializer extends BaseObject implements SerializerInterface
      * @param mixed $data
      * @return mixed
      */
-    protected function fromArray(mixed $data)
+    protected function fromArray(mixed $data): mixed
     {
         if (!is_array($data)) {
             return $data;
@@ -106,6 +106,12 @@ class JsonSerializer extends BaseObject implements SerializerInterface
             $config[$property] = $this->fromArray($value);
         }
 
-        return Yii::createObject($config);
+        $class = $config['__class'] ?? $config['class'];
+        if (!is_string($class) || $class === '') {
+            throw new InvalidConfigException('Serialized objects require a class name or container alias.');
+        }
+        unset($config['__class'], $config['class']);
+
+        return Yii::$container->get($class, [], $config);
     }
 }

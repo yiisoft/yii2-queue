@@ -13,7 +13,6 @@ namespace tests\drivers\redis;
 use Exception;
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
-use Yii;
 use yii\di\Instance;
 use yii\queue\redis\Queue;
 use yii\redis\Connection;
@@ -38,6 +37,7 @@ final class QueueTest extends CliTestCase
     {
         $job = $this->createSimpleJob();
         $id = $this->getQueue()->push($job);
+        $this->assertNotNull($id);
         $isWaiting = $this->getQueue()->isWaiting($id);
         $this->runProcess(['php', 'yii', 'queue/run']);
         $isDone = $this->getQueue()->isDone($id);
@@ -79,19 +79,19 @@ final class QueueTest extends CliTestCase
     public function testClear(): void
     {
         $this->getQueue()->push($this->createSimpleJob());
-        $this->assertNotEmpty($this->getQueue()->redis->keys($this->getQueue()->channel . '.*'));
+        $this->assertNotEmpty($this->getQueue()->getConnection()->keys($this->getQueue()->channel . '.*'));
         $this->runProcess(['php', 'yii', 'queue/clear', '--interactive=0']);
 
-        $this->assertEmpty($this->getQueue()->redis->keys($this->getQueue()->channel . '.*'));
+        $this->assertEmpty($this->getQueue()->getConnection()->keys($this->getQueue()->channel . '.*'));
     }
 
     public function testRemove(): void
     {
         $id = $this->getQueue()->push($this->createSimpleJob());
-        $this->assertTrue((bool) $this->getQueue()->redis->hexists($this->getQueue()->channel . '.messages', $id));
+        $this->assertTrue((bool) $this->getQueue()->getConnection()->hexists($this->getQueue()->channel . '.messages', $id));
         $this->runProcess(['php', 'yii', 'queue/remove', $id]);
 
-        $this->assertFalse((bool) $this->getQueue()->redis->hexists($this->getQueue()->channel . '.messages', $id));
+        $this->assertFalse((bool) $this->getQueue()->getConnection()->hexists($this->getQueue()->channel . '.messages', $id));
     }
 
     public function testWaitingCount(): void
@@ -141,13 +141,13 @@ final class QueueTest extends CliTestCase
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->redisQueue;
+        return $this->getQueueComponent('redisQueue', Queue::class);
     }
 
     protected function tearDown(): void
     {
         $this->getQueue()->messageHandler = null;
-        $this->getQueue()->redis->flushdb();
+        $this->getQueue()->getConnection()->flushdb();
         parent::tearDown();
     }
 

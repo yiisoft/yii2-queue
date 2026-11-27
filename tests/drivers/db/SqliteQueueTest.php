@@ -10,7 +10,7 @@ declare(strict_types=1);
 
 namespace tests\drivers\db;
 
-use Yii;
+use yii\mutex\FileMutex;
 use yii\queue\db\Queue;
 
 /**
@@ -20,8 +20,22 @@ use yii\queue\db\Queue;
  */
 final class SqliteQueueTest extends TestCase
 {
+    public function testResolvesReconfiguredDbAndMutex(): void
+    {
+        $queue = $this->getQueue();
+        $queue->db = 'sqlite';
+        $queue->mutex = FileMutex::class;
+
+        $job = $this->createSimpleJob();
+        $queue->push($job);
+        $this->assertSame(1, $queue->getStatisticsProvider()->getWaitingCount());
+
+        $queue->run(false);
+        $this->assertFileExists($job->getFileName());
+    }
+
     protected function getQueue(): Queue
     {
-        return Yii::$app->sqliteQueue;
+        return $this->getQueueComponent('sqliteQueue', Queue::class);
     }
 }

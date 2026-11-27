@@ -35,6 +35,7 @@ abstract class TestCase extends BaseTestCase
         $this->assertEquals($expected, $actual, "Payload: $serialized");
     }
 
+    /** @return list<array{mixed}> */
     public static function providerSerialize(): array
     {
         return [
