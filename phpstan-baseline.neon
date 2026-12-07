@@ -91,12 +91,6 @@ parameters:
 			path: src/cli/Queue.php
 
 		-
-			message: '#^Strict comparison using \=\=\= between null and null will always evaluate to true\.$#'
-			identifier: identical.alwaysTrue
-			count: 1
-			path: src/cli/Queue.php
-
-		-
 			message: '#^Unable to resolve the template type T in call to static method yii\\BaseYii\<yii\\web\\IdentityInterface\>\:\:createObject\(\)$#'
 			identifier: argument.templateType
 			count: 1
