@@ -23,7 +23,8 @@ use yii\queue\interfaces\StatisticsProviderInterface;
 /**
  * Db Queue.
  *
- * @property-read StatisticsInterface $statisticsProvider
+ * @property-read StatisticsProvider $statisticsProvider
+ * @property-read Connection $connection
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */

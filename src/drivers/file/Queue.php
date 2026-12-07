@@ -23,7 +23,7 @@ use yii\queue\interfaces\StatisticsProviderInterface;
 /**
  * File Queue.
  *
- * @property-read StatisticsInterface $statisticsProvider
+ * @property-read StatisticsProvider $statisticsProvider
  *
  * @phpstan-type IndexData array{
  *     lastId?: int,

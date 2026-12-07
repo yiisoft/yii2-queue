@@ -21,7 +21,8 @@ use yii\redis\Connection;
 /**
  * Redis Queue.
  *
- * @property-read StatisticsInterface $statisticsProvider
+ * @property-read StatisticsProvider $statisticsProvider
+ * @property-read Connection $connection
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */
