@@ -164,12 +164,23 @@ final class QueueTest extends CliTestCase
     public function testRetryAfterTtrExpired(): void
     {
         $queue = $this->getQueue();
+        $connection = Pheanstalk::create($queue->host, $queue->port);
         $attempts = 0;
-        $queue->messageHandler = static function () use (&$attempts) {
+        $timedOut = false;
+        $queue->messageHandler = static function (int|string $id) use ($connection, &$attempts, &$timedOut): bool {
             $attempts++;
             if ($attempts === 1) {
-                // The job runs longer than its TTR, so beanstalkd returns it to the ready queue itself.
-                sleep(3);
+                // Wait for beanstalkd to expire the reservation before the worker tries to release it.
+                $job = new JobId($id);
+                $deadline = hrtime(true) + 5_000_000_000;
+                do {
+                    if ($connection->statsJob($job)->timeouts > 0) {
+                        $timedOut = true;
+                        break;
+                    }
+                    usleep(50_000);
+                } while (hrtime(true) < $deadline);
+
                 return false;
             }
             return true;
@@ -201,6 +212,7 @@ final class QueueTest extends CliTestCase
             unset($log->targets['retryAfterTtrExpired']);
         }
 
+        $this->assertTrue($timedOut, 'Beanstalkd did not expire the first reservation.');
         $this->assertEquals(2, $attempts);
         $this->assertFalse($this->jobIsExists($id));
 
