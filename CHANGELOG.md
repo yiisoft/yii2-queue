@@ -4,6 +4,10 @@ Yii2 Queue Extension Change Log
 3.1.0 under development
 ---
 
+
+3.0.2 December 07, 2026
+---
+
 - Bug #593: Fix "Started" message missing from `--verbose` output (@tonitomystery)
 
 
