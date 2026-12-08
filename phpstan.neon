@@ -11,6 +11,8 @@ parameters:
     - YII_DEBUG
   bootstrapFiles:
     - tests/bootstrap.php
+  stubFiles:
+    - support/phpstan/Migration.stub
   paths:
     - src
     - tests

@@ -26,7 +26,7 @@ class M170307170300Later extends Migration
         $this->addColumn(
             $this->tableName,
             'timeout',
-            (string) $this->integer()->defaultValue(0)->notNull()->after('created_at')
+            $this->integer()->defaultValue(0)->notNull()->after('created_at')
         );
 
         return true;

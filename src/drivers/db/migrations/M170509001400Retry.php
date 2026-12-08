@@ -10,9 +10,7 @@ declare(strict_types=1);
 
 namespace yii\queue\db\migrations;
 
-use yii\db\Connection;
 use yii\db\Migration;
-use yii\di\Instance;
 
 /**
  * Example of migration for queue message storage.
@@ -25,14 +23,14 @@ class M170509001400Retry extends Migration
 
     public function up(): bool
     {
-        if (Instance::ensure($this->db, Connection::class)->driverName !== 'sqlite') {
+        if ($this->getDb()->driverName !== 'sqlite') {
             $this->renameColumn($this->tableName, 'created_at', 'pushed_at');
-            $this->addColumn($this->tableName, 'ttr', (string) $this->integer()->notNull()->after('pushed_at'));
+            $this->addColumn($this->tableName, 'ttr', $this->integer()->notNull()->after('pushed_at'));
             $this->renameColumn($this->tableName, 'timeout', 'delay');
             $this->dropIndex('started_at', $this->tableName);
             $this->renameColumn($this->tableName, 'started_at', 'reserved_at');
             $this->createIndex('reserved_at', $this->tableName, 'reserved_at');
-            $this->addColumn($this->tableName, 'attempt', (string) $this->integer()->after('reserved_at'));
+            $this->addColumn($this->tableName, 'attempt', $this->integer()->after('reserved_at'));
             $this->renameColumn($this->tableName, 'finished_at', 'done_at');
         } else {
             $this->dropTable($this->tableName);
@@ -56,7 +54,7 @@ class M170509001400Retry extends Migration
 
     public function down(): bool
     {
-        if (Instance::ensure($this->db, Connection::class)->driverName !== 'sqlite') {
+        if ($this->getDb()->driverName !== 'sqlite') {
             $this->renameColumn($this->tableName, 'done_at', 'finished_at');
             $this->dropColumn($this->tableName, 'attempt');
             $this->dropIndex('reserved_at', $this->tableName);
