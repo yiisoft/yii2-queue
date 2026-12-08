@@ -167,15 +167,14 @@ final class QueueTest extends CliTestCase
         $connection = Pheanstalk::create($queue->host, $queue->port);
         $attempts = 0;
         $timedOut = false;
-        $queue->messageHandler = static function (int|string $id) use ($connection, &$attempts, &$timedOut): bool {
+        $queue->messageHandler = static function (int|string $id) use ($queue, $connection, &$attempts, &$timedOut): bool {
             $attempts++;
             if ($attempts === 1) {
-                // Wait for beanstalkd to expire the reservation before the worker tries to release it.
-                $job = new JobId($id);
+                // Requests on the reserving connection make beanstalkd reschedule its TTR check.
                 $deadline = hrtime(true) + 5_000_000_000;
                 do {
-                    if ($connection->statsJob($job)->timeouts > 0) {
-                        $timedOut = true;
+                    if ($queue->isWaiting($id)) {
+                        $timedOut = $connection->statsJob(new JobId($id))->timeouts > 0;
                         break;
                     }
                     usleep(50_000);
