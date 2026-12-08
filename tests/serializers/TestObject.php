@@ -15,6 +15,7 @@ use yii\base\BaseObject;
 class TestObject extends BaseObject
 {
     public int $foo;
+    public string $__class;
     /** @var array<int, mixed> $bar */
     public array $bar = [];
 }

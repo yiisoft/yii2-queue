@@ -46,6 +46,17 @@ final class JsonSerializerTest extends TestCase
         $this->createSerializer()->unserialize('{"class":42}');
     }
 
+    public function testPreservesDoubleUnderscoreClassProperty(): void
+    {
+        $object = new TestObject(['__class' => 'ordinary property']);
+        $serializer = $this->createSerializer();
+
+        $result = $serializer->unserialize($serializer->serialize($object));
+
+        $this->assertInstanceOf(TestObject::class, $result);
+        $this->assertSame('ordinary property', $result->__class);
+    }
+
     public function testInvalidArrayKey(): void
     {
         $this->expectException(InvalidConfigException::class);
