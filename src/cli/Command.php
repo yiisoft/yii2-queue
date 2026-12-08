@@ -192,8 +192,7 @@ abstract class Command extends Controller
         if (!in_array('color', $this->getPassedOptions(), true)) {
             $cmd[] = '--color=' . $this->isColorEnabled();
         }
-        $env = $GLOBALS['_ENV'] ?? null;
-        $process = new Process($cmd, null, $env, $message, $ttr);
+        $process = new Process($cmd, null, $_ENV, $message, $ttr);
         try {
             $result = $process->run(function (string $type, string $buffer) {
                 if ($type === Process::ERR) {
