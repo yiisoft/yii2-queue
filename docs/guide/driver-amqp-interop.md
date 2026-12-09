@@ -61,6 +61,24 @@ The `listen` command launches a daemon which infinitely queries the queue. If th
 they're immediately obtained and executed. This method is most efficient when the command is properly daemonized via
 [supervisor](worker.md#supervisor) or [systemd](worker.md#systemd).
 
+## Maximum delay
+
+The delay passed to `delay()` is in seconds and is sent to RabbitMQ in milliseconds, so it is limited by RabbitMQ
+and by the transport:
+
+* By default, the driver delays jobs with a dead letter exchange and a queue with `x-message-ttl`
+  (`Enqueue\AmqpTools\RabbitMqDlxDelayStrategy`). RabbitMQ rejects a TTL larger than 10 years, so the queue cannot be
+  declared and `push()` fails with an exception.
+* If you switch the context to the [RabbitMQ Delayed Message Plugin](https://github.com/rabbitmq/rabbitmq-delayed-message-exchange)
+  (`Enqueue\AmqpTools\RabbitMqDelayPluginDelayStrategy`), the `x-delay` header must not exceed `2^32 - 1`
+  milliseconds (about 49.7 days, `4294967` seconds). A larger delay is **not** rejected: the plugin delivers the
+  message immediately. The plugin itself is intended for delays of hours, a day or two at most.
+* `enqueue/amqp-bunny` with `bunny/bunny` 0.4 and 0.5 encodes integer header and argument values as signed 32-bit
+  integers, so the delay must not exceed `2^31 - 1` milliseconds (about 24.8 days, `2147483` seconds) with either
+  strategy.
+
+For longer delays, store the job elsewhere and push it to the queue later, closer to its execution time.
+
 ## Working with headers in messages
 
 The `setMessageHeaders` attribute can be used to send random headers to the queue along with the message.
