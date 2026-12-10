@@ -23,18 +23,19 @@ use yii\queue\interfaces\StatisticsProviderInterface;
 /**
  * Db Queue.
  *
- * @property-read StatisticsInterface $statisticsProvider
+ * @property-read StatisticsProvider $statisticsProvider
+ * @property-read Connection $connection
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */
 class Queue extends CliQueue implements StatisticsProviderInterface
 {
     /**
-     * @var Connection|array|string
+     * @var Connection|array<string, mixed>|string
      */
     public Connection|string|array $db = 'db';
     /**
-     * @var Mutex|array|string
+     * @var Mutex|array<string, mixed>|string
      */
     public Mutex|string|array $mutex = 'mutex';
     /**
@@ -66,8 +67,8 @@ class Queue extends CliQueue implements StatisticsProviderInterface
     public function init(): void
     {
         parent::init();
-        $this->db = Instance::ensure($this->db, Connection::class);
-        $this->mutex = Instance::ensure($this->mutex, Mutex::class);
+        $this->getConnection();
+        $this->getMutex();
     }
 
     /**
@@ -84,7 +85,6 @@ class Queue extends CliQueue implements StatisticsProviderInterface
         return $this->runWorker(function (callable $canContinue) use ($repeat, $timeout) {
             while ($canContinue()) {
                 if ($payload = $this->reserve()) {
-                    /** @psalm-var array{id: int|string, job:string, ttr:int|string, attempt:int|string} $payload */
                     if (
                         $this->handleMessage(
                             $payload['id'],
@@ -112,7 +112,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
         $payload = (new Query())
             ->from($this->tableName)
             ->where(['id' => $id])
-            ->one($this->getDb());
+            ->one($this->getConnection());
 
         if (!$payload) {
             if ($this->deleteReleased) {
@@ -140,7 +140,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     public function clear(): void
     {
-        $this->getDb()->createCommand()
+        $this->getConnection()->createCommand()
             ->delete($this->tableName, ['channel' => $this->channel])
             ->execute();
     }
@@ -154,7 +154,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     public function remove(int $id): bool
     {
-        return (bool) $this->getDb()->createCommand()
+        return (bool) $this->getConnection()->createCommand()
             ->delete($this->tableName, ['channel' => $this->channel, 'id' => $id])
             ->execute();
     }
@@ -164,7 +164,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     protected function pushMessage(string $payload, int $ttr, int $delay, mixed $priority): int|string|null
     {
-        $this->getDb()->createCommand()->insert($this->tableName, [
+        $this->getConnection()->createCommand()->insert($this->tableName, [
             'channel' => $this->channel,
             'job' => $payload,
             'pushed_at' => time(),
@@ -172,22 +172,22 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             'delay' => $delay,
             'priority' => $priority ?: 1024,
         ])->execute();
-        $tableSchema = $this->getDb()->getTableSchema($this->tableName);
+        $tableSchema = $this->getConnection()->getTableSchema($this->tableName);
         if (null === $tableSchema) {
             return null;
         }
-        return $this->getDb()->getLastInsertID($tableSchema->sequenceName ?? '');
+        return $this->getConnection()->getLastInsertID($tableSchema->sequenceName ?? '');
     }
 
     /**
      * Takes one message from waiting list and reserves it for handling.
      *
-     * @return array|false
+     * @return array{id: int|string, job: string, ttr: int|string, attempt: int}|false
      * @throws Exception in case it hasn't waited the lock
      */
     protected function reserve(): bool|array
     {
-        return $this->getDb()->useMaster(function () {
+        return $this->getConnection()->useMaster(function () {
             if (!$this->getMutex()->acquire(__CLASS__ . $this->channel, $this->mutexTimeout)) {
                 throw new Exception('Has not waited the lock.');
             }
@@ -202,42 +202,47 @@ class Queue extends CliQueue implements StatisticsProviderInterface
                     ->andWhere('[[pushed_at]] <= :time - [[delay]]', [':time' => time()])
                     ->orderBy(['priority' => SORT_ASC, 'id' => SORT_ASC])
                     ->limit(1)
-                    ->one($this->getDb());
+                    ->one($this->getConnection());
                 if (is_array($payload)) {
+                    // PostgreSQL may return the job as a stream.
+                    if (is_resource($payload['job'])) {
+                        $job = stream_get_contents($payload['job']);
+                        if ($job === false) {
+                            throw new Exception('Unable to read the reserved job payload.');
+                        }
+                        $payload['job'] = $job;
+                    }
+
                     $payload['reserved_at'] = time();
                     $payload['attempt'] = (int) $payload['attempt'] + 1;
-                    $this->getDb()->createCommand()->update($this->tableName, [
+                    $this->getConnection()->createCommand()->update($this->tableName, [
                         'reserved_at' => $payload['reserved_at'],
                         'attempt' => $payload['attempt'],
                     ], [
                         'id' => $payload['id'],
                     ])->execute();
-
-                    // pgsql
-                    if (is_resource($payload['job'])) {
-                        $payload['job'] = stream_get_contents($payload['job']);
-                    }
                 }
             } finally {
                 $this->getMutex()->release(__CLASS__ . $this->channel);
             }
 
+            /** @var array{id: int|string, job: string, ttr: int|string, attempt: int}|false $payload */
             return $payload;
         });
     }
 
     /**
-     * @param array $payload
+     * @param array{id: int|string} $payload
      */
     protected function release(array $payload): void
     {
         if ($this->deleteReleased) {
-            $this->getDb()->createCommand()->delete(
+            $this->getConnection()->createCommand()->delete(
                 $this->tableName,
                 ['id' => $payload['id']]
             )->execute();
         } else {
-            $this->getDb()->createCommand()->update(
+            $this->getConnection()->createCommand()->update(
                 $this->tableName,
                 ['done_at' => time()],
                 ['id' => $payload['id']]
@@ -252,7 +257,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
     {
         if ($this->reserveTime !== time()) {
             $this->reserveTime = time();
-            $this->getDb()->createCommand()->update(
+            $this->getConnection()->createCommand()->update(
                 $this->tableName,
                 ['reserved_at' => null],
                 // `reserved_at IS NOT NULL` forces db to use index on column,
@@ -263,30 +268,21 @@ class Queue extends CliQueue implements StatisticsProviderInterface
         }
     }
 
-    private function getDb(): Connection
+    /** @internal */
+    public function getConnection(): Connection
     {
-        /** @var Connection $dbConnection */
-        $dbConnection = $this->db;
-        if (is_string($this->db) || is_array($this->db)) {
-            $this->db = Instance::ensure($this->db, Connection::class);
-        }
-        return $dbConnection;
+        return $this->db = Instance::ensure($this->db, Connection::class);
     }
 
     private function getMutex(): Mutex
     {
-        /** @var Mutex $mutex */
-        $mutex = $this->mutex;
-        if (is_string($this->mutex) || is_array($this->mutex)) {
-            $this->mutex = Instance::ensure($this->mutex, Mutex::class);
-        }
-        return $mutex;
+        return $this->mutex = Instance::ensure($this->mutex, Mutex::class);
     }
 
-    private StatisticsInterface $_statisticsProvider;
+    private StatisticsProvider $_statisticsProvider;
 
     /**
-     * @return StatisticsInterface
+     * @return StatisticsProvider
      */
     public function getStatisticsProvider(): StatisticsInterface
     {

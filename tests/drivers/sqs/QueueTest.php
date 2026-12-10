@@ -12,7 +12,6 @@ namespace tests\drivers\sqs;
 
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
-use Yii;
 use yii\queue\sqs\Queue;
 
 /**
@@ -69,6 +68,6 @@ final class QueueTest extends CliTestCase
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->sqsQueue;
+        return $this->getQueueComponent('sqsQueue', Queue::class);
     }
 }

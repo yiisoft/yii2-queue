@@ -14,6 +14,7 @@ use tests\app\PriorityJob;
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
 use yii\db\Query;
+use yii\queue\db\Queue;
 
 /**
  * Db Queue Test Case.
@@ -22,6 +23,8 @@ use yii\db\Query;
  */
 abstract class TestCase extends CliTestCase
 {
+    abstract protected function getQueue(): Queue;
+
     public function testRun(): void
     {
         $job = $this->createSimpleJob();
@@ -35,6 +38,7 @@ abstract class TestCase extends CliTestCase
     {
         $job = $this->createSimpleJob();
         $id = $this->getQueue()->push($job);
+        $this->assertNotNull($id);
         $isWaiting = $this->getQueue()->isWaiting($id);
         $this->runProcess(['php', 'yii', 'queue/run']);
         $isDone = $this->getQueue()->isDone($id);
@@ -92,7 +96,7 @@ abstract class TestCase extends CliTestCase
         $actual = (new Query())
             ->from($this->getQueue()->tableName)
             ->where(['channel' => $this->getQueue()->channel])
-            ->count('*', $this->getQueue()->db);
+            ->count('*', $this->getQueue()->getConnection());
 
         $this->assertEquals(0, $actual);
     }
@@ -104,7 +108,7 @@ abstract class TestCase extends CliTestCase
         $actual = (new Query())
             ->from($this->getQueue()->tableName)
             ->where(['channel' => $this->getQueue()->channel, 'id' => $id])
-            ->count('*', $this->getQueue()->db);
+            ->count('*', $this->getQueue()->getConnection());
 
         $this->assertEquals(0, $actual);
     }
@@ -151,7 +155,7 @@ abstract class TestCase extends CliTestCase
     protected function tearDown(): void
     {
         $this->getQueue()->messageHandler = null;
-        $this->getQueue()->db->createCommand()
+        $this->getQueue()->getConnection()->createCommand()
             ->delete($this->getQueue()->tableName)
             ->execute();
 

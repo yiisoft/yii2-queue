@@ -4,13 +4,15 @@ includes:
 parameters:
   phpVersion:
     min: 80300
-    max: 80500
+    max: 80600
   level: 8
   dynamicConstantNames:
     - YII_ENABLE_ERROR_HANDLER
     - YII_DEBUG
   bootstrapFiles:
     - tests/bootstrap.php
+  stubFiles:
+    - support/phpstan/Migration.stub
   paths:
     - src
     - tests

@@ -10,7 +10,6 @@ declare(strict_types=1);
 
 namespace tests\drivers\db;
 
-use Yii;
 use yii\queue\db\Queue;
 
 /**
@@ -22,6 +21,6 @@ final class MysqlQueueTest extends TestCase
 {
     protected function getQueue(): Queue
     {
-        return Yii::$app->mysqlQueue;
+        return $this->getQueueComponent('mysqlQueue', Queue::class);
     }
 }

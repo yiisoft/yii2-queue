@@ -11,7 +11,6 @@ declare(strict_types=1);
 namespace tests\drivers\sync;
 
 use tests\drivers\TestCase;
-use Yii;
 use yii\queue\sync\Queue;
 
 /**
@@ -23,7 +22,7 @@ final class QueueTest extends TestCase
 {
     protected function getQueue(): Queue
     {
-        return Yii::$app->syncQueue;
+        return $this->getQueueComponent('syncQueue', Queue::class);
     }
 
     public function testRun(): void
@@ -39,6 +38,7 @@ final class QueueTest extends TestCase
     {
         $job = $this->createSimpleJob();
         $id = $this->getQueue()->push($job);
+        $this->assertNotNull($id);
         $isWaiting = $this->getQueue()->isWaiting($id);
         $isReserved = false;
         $beforeExec = function () use ($id, &$isReserved) {

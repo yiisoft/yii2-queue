@@ -21,7 +21,7 @@ class M161119140200Queue extends Migration
 {
     public string $tableName = '{{%queue}}';
 
-    public function up(): void
+    public function up(): bool
     {
         $this->createTable($this->tableName, [
             'id' => $this->primaryKey(),
@@ -34,10 +34,14 @@ class M161119140200Queue extends Migration
 
         $this->createIndex('channel', $this->tableName, 'channel');
         $this->createIndex('started_at', $this->tableName, 'started_at');
+
+        return true;
     }
 
-    public function down(): void
+    public function down(): bool
     {
         $this->dropTable($this->tableName);
+
+        return true;
     }
 }

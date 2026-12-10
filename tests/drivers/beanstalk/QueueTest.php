@@ -43,6 +43,7 @@ final class QueueTest extends CliTestCase
     {
         $job = $this->createSimpleJob();
         $id = $this->getQueue()->push($job);
+        $this->assertNotNull($id);
         $isWaiting = $this->getQueue()->isWaiting($id);
         $this->runProcess(['php', 'yii', 'queue/run']);
         $isDone = $this->getQueue()->isDone($id);
@@ -163,12 +164,22 @@ final class QueueTest extends CliTestCase
     public function testRetryAfterTtrExpired(): void
     {
         $queue = $this->getQueue();
+        $connection = Pheanstalk::create($queue->host, $queue->port);
         $attempts = 0;
-        $queue->messageHandler = static function () use (&$attempts) {
+        $timedOut = false;
+        $queue->messageHandler = static function (int|string $id) use ($queue, $connection, &$attempts, &$timedOut): bool {
             $attempts++;
             if ($attempts === 1) {
-                // The job runs longer than its TTR, so beanstalkd returns it to the ready queue itself.
-                sleep(3);
+                // Requests on the reserving connection make beanstalkd reschedule its TTR check.
+                $deadline = hrtime(true) + 5_000_000_000;
+                do {
+                    if ($queue->isWaiting($id)) {
+                        $timedOut = $connection->statsJob(new JobId($id))->timeouts > 0;
+                        break;
+                    }
+                    usleep(50_000);
+                } while (hrtime(true) < $deadline);
+
                 return false;
             }
             return true;
@@ -200,6 +211,7 @@ final class QueueTest extends CliTestCase
             unset($log->targets['retryAfterTtrExpired']);
         }
 
+        $this->assertTrue($timedOut, 'Beanstalkd did not expire the first reservation.');
         $this->assertEquals(2, $attempts);
         $this->assertFalse($this->jobIsExists($id));
 
@@ -264,6 +276,7 @@ final class QueueTest extends CliTestCase
         $queue = $this->getQueue();
         $jobId = $queue->push($this->createSimpleJob());
 
+        $this->assertNotNull($jobId);
         $this->assertTrue($queue->remove($jobId));
         $this->assertFalse($queue->remove('007'));
     }
@@ -294,7 +307,7 @@ final class QueueTest extends CliTestCase
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->beanstalkQueue;
+        return $this->getQueueComponent('beanstalkQueue', Queue::class);
     }
 
     protected function tearDown(): void
@@ -350,6 +363,9 @@ final class QueueTest extends CliTestCase
      */
     protected function jobIsExists(int|string|null $id): bool
     {
+        if ($id === null) {
+            return false;
+        }
         $connection = Pheanstalk::create($this->getQueue()->host, $this->getQueue()->port);
         try {
             $connection->peek(new JobId($id));

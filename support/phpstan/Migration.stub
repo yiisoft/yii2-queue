@@ -1,0 +1,40 @@
+<?php
+
+namespace yii\db;
+
+// Referenced types must exist in the stub source as well.
+class Connection
+{
+}
+
+class ColumnSchemaBuilder
+{
+}
+
+class Migration
+{
+    /** @return Connection Resolved by Migration::init(). */
+    protected function getDb()
+    {
+    }
+
+    /**
+     * @param string $table
+     * @param string $column
+     * @param string|ColumnSchemaBuilder $type
+     * @return void
+     */
+    public function addColumn($table, $column, $type)
+    {
+    }
+
+    /**
+     * @param string $table
+     * @param string $column
+     * @param string|ColumnSchemaBuilder $type
+     * @return void
+     */
+    public function alterColumn($table, $column, $type)
+    {
+    }
+}

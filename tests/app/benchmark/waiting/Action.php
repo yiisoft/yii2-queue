@@ -25,7 +25,7 @@ use yii\queue\Queue;
 class Action extends BaseAction
 {
     /**
-     * @var array
+     * @var array<string, array<string, list<string>>>
      */
     public array $modes = [
         // Worker will be run in fast mode
@@ -61,7 +61,7 @@ class Action extends BaseAction
      * @param int $jobCount number of jobs that will be pushed to a queue
      * @param int $workerCount number of workers that listen a queue
      * @param int $payloadSize additional job size
-     * @throws
+     * @throws ConsoleException
      */
     public function run(string $mode = 'fast', int $jobCount = 1000, int $workerCount = 10, int $payloadSize = 0): void
     {
@@ -75,9 +75,14 @@ class Action extends BaseAction
             throw new ConsoleException('Worker count must be greater than zero.');
         }
 
+        $app = Yii::$app;
+        if ($app === null) {
+            throw new ConsoleException('The benchmark requires an application.');
+        }
+
         foreach ($this->modes[$mode] as $queueName => $workerCommand) {
             /** @var Queue $queue */
-            $queue = Yii::$app->get($queueName);
+            $queue = $app->get($queueName);
 
             // Starts worker
             $stdoutFileName = Yii::getAlias("@runtime/$queueName-out.log");
@@ -138,7 +143,7 @@ class Action extends BaseAction
     /**
      * Starts few workers.
      *
-     * @param array $command
+     * @param list<string> $command
      * @param int $count
      * @param callable $callback
      */
@@ -166,12 +171,15 @@ class Action extends BaseAction
      *
      * @param string $fileName of result storage
      * @param int $scale
-     * @return array of aggregate results in seconds
+     * @return array<string, int|string> of aggregate results in seconds
      */
     private function calcResult(string $fileName, int $scale): array
     {
-        /** @var float[] $times */
-        $times = explode("\n", trim(file_get_contents($fileName)));
+        $contents = file_get_contents($fileName);
+        if ($contents === false) {
+            throw new ConsoleException("Unable to read benchmark results: $fileName.");
+        }
+        $times = array_map('floatval', explode("\n", trim($contents)));
 
         $count = count($times);
         sort($times, SORT_NUMERIC);

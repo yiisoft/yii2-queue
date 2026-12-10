@@ -25,7 +25,7 @@ class JsonSerializer extends BaseObject implements SerializerInterface
     /**
      * @var string
      */
-    public $classKey = 'class';
+    public string $classKey = 'class';
     /**
      * @var int
      */
@@ -85,27 +85,28 @@ class JsonSerializer extends BaseObject implements SerializerInterface
      * @param mixed $data
      * @return mixed
      */
-    protected function fromArray(mixed $data)
+    protected function fromArray(mixed $data): mixed
     {
         if (!is_array($data)) {
             return $data;
         }
 
         if (!isset($data[$this->classKey])) {
-            $result = [];
-            foreach ($data as $key => $value) {
-                $result[$key] = $this->fromArray($value);
-            }
-
-            return $result;
+            return array_map(function ($value) {
+                return $this->fromArray($value);
+            }, $data);
         }
 
-        $config = ['class' => $data[$this->classKey]];
+        $class = $data[$this->classKey];
+        if (!is_string($class) || $class === '') {
+            throw new InvalidConfigException('Serialized objects require a class name or container alias.');
+        }
         unset($data[$this->classKey]);
-        foreach ($data as $property => $value) {
-            $config[$property] = $this->fromArray($value);
-        }
 
-        return Yii::createObject($config);
+        $config = array_map(function ($value) {
+            return $this->fromArray($value);
+        }, $data);
+
+        return Yii::$container->get($class, [], $config);
     }
 }

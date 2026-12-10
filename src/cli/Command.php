@@ -26,11 +26,11 @@ abstract class Command extends Controller
     /**
      * The exit code of the exec action which is returned when job was done.
      */
-    public const EXEC_DONE = 0;
+    public const int EXEC_DONE = 0;
     /**
      * The exit code of the exec action which is returned when job wasn't done and wanted next attempt.
      */
-    public const EXEC_RETRY = 3;
+    public const int EXEC_RETRY = 3;
 
     /**
      * @var Queue
@@ -42,7 +42,7 @@ abstract class Command extends Controller
      */
     public bool $verbose = false;
     /**
-     * @var array additional options to the verbose behavior.
+     * @var array<string, mixed> additional options to the verbose behavior.
      * @since 2.0.2
      */
     public array $verboseConfig = [
@@ -78,6 +78,7 @@ abstract class Command extends Controller
 
     /**
      * @inheritdoc
+     * @return array<string, string>
      */
     public function optionAliases(): array
     {
@@ -150,7 +151,11 @@ abstract class Command extends Controller
      */
     public function actionExec(string $id, int $ttr, int $attempt, int $pid): int
     {
-        if ($this->queue->execute($id, file_get_contents('php://stdin'), $ttr, $attempt, $pid ?: null)) {
+        $message = file_get_contents('php://stdin');
+        if ($message === false) {
+            throw new ProcessRuntimeException('Unable to read the job message from STDIN.');
+        }
+        if ($this->queue->execute($id, $message, $ttr, $attempt, $pid ?: null)) {
             return self::EXEC_DONE;
         }
         return self::EXEC_RETRY;
@@ -187,8 +192,7 @@ abstract class Command extends Controller
         if (!in_array('color', $this->getPassedOptions(), true)) {
             $cmd[] = '--color=' . $this->isColorEnabled();
         }
-        $env = isset($_ENV) ? $_ENV : null;
-        $process = new Process($cmd, null, $env, $message, $ttr);
+        $process = new Process($cmd, null, $_ENV, $message, $ttr);
         try {
             $result = $process->run(function (string $type, string $buffer) {
                 if ($type === Process::ERR) {

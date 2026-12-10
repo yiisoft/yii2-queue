@@ -15,9 +15,13 @@ use yii\redis\Connection;
 
 class RedisCrashMock extends Connection
 {
-    public $crashOnCommand;
+    public ?string $crashOnCommand = null;
 
-    public function executeCommand($name, $params = []): bool|array|string|null
+    /**
+     * @param array<array-key, mixed> $params
+     * @return bool|array<array-key, mixed>|string|null
+     */
+    public function executeCommand(string $name, array $params = []): bool|array|string|null
     {
         if ($name === $this->crashOnCommand) {
             throw new RuntimeException('Simulated Redis crash');

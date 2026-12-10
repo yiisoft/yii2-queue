@@ -11,8 +11,8 @@ RUN echo https://dl-cdn.alpinelinux.org/alpine/edge/main >> /etc/apk/repositorie
 RUN apk add git icu-dev libpq-dev gearman-dev libcrypto3 openssl-dev autoconf g++ make linux-headers rabbitmq-c-dev
 
 RUN docker-php-ext-install pcntl bcmath pdo_mysql intl pdo_pgsql sockets
-RUN pecl install igbinary pcov amqp xdebug
-RUN docker-php-ext-enable igbinary pcov amqp xdebug
+RUN pecl install igbinary pcov amqp xdebug excimer
+RUN docker-php-ext-enable igbinary pcov amqp xdebug excimer
 
 # Official gearman package not supported PHP 8.5 now
 RUN TMPDIR=$(mktemp -d) \

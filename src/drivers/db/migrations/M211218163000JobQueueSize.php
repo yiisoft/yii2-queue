@@ -21,17 +21,21 @@ class M211218163000JobQueueSize extends Migration
 {
     public string $tableName = '{{%queue}}';
 
-    public function up(): void
+    public function up(): bool
     {
-        if ($this->db->driverName === 'mysql') {
+        if ($this->getDb()->driverName === 'mysql') {
             $this->alterColumn($this->tableName, 'job', 'LONGBLOB NOT NULL');
         }
+
+        return true;
     }
 
-    public function down(): void
+    public function down(): bool
     {
-        if ($this->db->driverName === 'mysql') {
+        if ($this->getDb()->driverName === 'mysql') {
             $this->alterColumn($this->tableName, 'job', $this->binary()->notNull());
         }
+
+        return true;
     }
 }

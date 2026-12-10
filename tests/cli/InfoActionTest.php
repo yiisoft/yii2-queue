@@ -15,6 +15,7 @@ use tests\cli\providers\DoneCountProvider;
 use tests\cli\providers\ReservedCountProvider;
 use tests\cli\providers\WaitingCountProvider;
 use tests\TestCase;
+use yii\base\InvalidConfigException;
 use yii\base\Module;
 use yii\console\Controller;
 use yii\helpers\Console;
@@ -27,6 +28,22 @@ use yii\queue\cli\InfoAction;
  */
 final class InfoActionTest extends TestCase
 {
+    public function testRejectsNonConsoleController(): void
+    {
+        $this->expectException(InvalidConfigException::class);
+        $this->expectExceptionMessage('The controller must be console controller.');
+
+        new InfoAction('info', new \yii\web\Controller('test', new Module('testModule')));
+    }
+
+    public function testRequiresConfiguredQueue(): void
+    {
+        $this->expectException(InvalidConfigException::class);
+        $this->expectExceptionMessage('A CLI queue must be configured for this action.');
+
+        new InfoAction('info', new Controller('test', new Module('testModule')));
+    }
+
     public function testWaitingCount(): void
     {
         $controller = $this->getMockBuilder(Controller::class)

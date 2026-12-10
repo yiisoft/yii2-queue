@@ -21,9 +21,9 @@ class M170509001400Retry extends Migration
 {
     public string $tableName = '{{%queue}}';
 
-    public function up(): void
+    public function up(): bool
     {
-        if ($this->db->driverName !== 'sqlite') {
+        if ($this->getDb()->driverName !== 'sqlite') {
             $this->renameColumn($this->tableName, 'created_at', 'pushed_at');
             $this->addColumn($this->tableName, 'ttr', $this->integer()->notNull()->after('pushed_at'));
             $this->renameColumn($this->tableName, 'timeout', 'delay');
@@ -48,11 +48,13 @@ class M170509001400Retry extends Migration
             $this->createIndex('channel', $this->tableName, 'channel');
             $this->createIndex('reserved_at', $this->tableName, 'reserved_at');
         }
+
+        return true;
     }
 
-    public function down(): void
+    public function down(): bool
     {
-        if ($this->db->driverName !== 'sqlite') {
+        if ($this->getDb()->driverName !== 'sqlite') {
             $this->renameColumn($this->tableName, 'done_at', 'finished_at');
             $this->dropColumn($this->tableName, 'attempt');
             $this->dropIndex('reserved_at', $this->tableName);
@@ -75,5 +77,7 @@ class M170509001400Retry extends Migration
             $this->createIndex('channel', $this->tableName, 'channel');
             $this->createIndex('started_at', $this->tableName, 'started_at');
         }
+
+        return true;
     }
 }

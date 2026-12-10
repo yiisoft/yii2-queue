@@ -151,6 +151,3 @@ networks:
   net:
     driver: bridge
     name: yii2_queue_net
-    ipam:
-      config:
-        - subnet: 172.18.0.0/16

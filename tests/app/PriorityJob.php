@@ -29,8 +29,8 @@ class PriorityJob extends BaseObject implements JobInterface
         file_put_contents(self::getFileName(), $this->number, FILE_APPEND);
     }
 
-    public static function getFileName(): bool|string
+    public static function getFileName(): string
     {
-        return Yii::getAlias('@runtime/job-priority.log');
+        return Yii::getAlias('@runtime/job-priority.log', true);
     }
 }

@@ -38,7 +38,7 @@ class InfoAction extends Action
         );
 
         try {
-            foreach ($this->queue->getStatsTube() as $key => $value) {
+            foreach (get_object_vars($this->queue->getStatsTube()) as $key => $value) {
                 Console::stdout($this->format("- $key: ", BaseConsole::FG_YELLOW));
                 Console::output((string)$value);
             }

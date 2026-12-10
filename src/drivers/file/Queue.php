@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 namespace yii\queue\file;
 
+use RuntimeException;
 use Yii;
 use yii\base\InvalidArgumentException;
 use yii\base\InvalidConfigException;
@@ -22,7 +23,14 @@ use yii\queue\interfaces\StatisticsProviderInterface;
 /**
  * File Queue.
  *
- * @property-read StatisticsInterface $statisticsProvider
+ * @property-read StatisticsProvider $statisticsProvider
+ *
+ * @phpstan-type IndexData array{
+ *     lastId?: int,
+ *     waiting?: array<int, array{int, int, int}>,
+ *     delayed?: array<int, array{int, int, int}>,
+ *     reserved?: array<string, array{int, int, int, int}>
+ * }
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */
@@ -59,10 +67,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
     public function init(): void
     {
         parent::init();
-        $alias = Yii::getAlias($this->path);
-        if (false !== $alias) {
-            $this->path = $alias;
-        }
+        $this->path = Yii::getAlias($this->path);
         if (!is_dir($this->path)) {
             FileHelper::createDirectory($this->path, $this->dirMode);
         }
@@ -83,12 +88,6 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             while ($canContinue()) {
                 if (($payload = $this->reserve()) !== null) {
                     [$id, $message, $ttr, $attempt] = $payload;
-                    /**
-                     * @var int|string $id
-                     * @var string $message
-                     * @var int $ttr
-                     * @var int $attempt
-                     */
                     if ($this->handleMessage($id, $message, $ttr, $attempt)) {
                         $this->delete($payload);
                     }
@@ -132,7 +131,11 @@ class Queue extends CliQueue implements StatisticsProviderInterface
                 'delayed' => [],
                 'reserved' => [],
             ];
-            foreach (glob("$this->path/job*.data") as $fileName) {
+            $files = glob("$this->path/job*.data");
+            if ($files === false) {
+                throw new RuntimeException("Unable to list job files in: $this->path");
+            }
+            foreach ($files as $fileName) {
                 unlink($fileName);
             }
         });
@@ -149,10 +152,8 @@ class Queue extends CliQueue implements StatisticsProviderInterface
     {
         $removed = false;
         $this->touchIndex(function (array &$data) use ($id, &$removed) {
-            /** @var array{waiting: array, delayed: array, reserved: array} $data */
             if (!empty($data['waiting'])) {
                 foreach ($data['waiting'] as $key => $payload) {
-                    /** @psalm-var array $payload */
                     if ($payload[0] === $id) {
                         unset($data['waiting'][$key]);
                         $removed = true;
@@ -162,7 +163,6 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             }
             if (!$removed && !empty($data['delayed'])) {
                 foreach ($data['delayed'] as $key => $payload) {
-                    /** @psalm-var array $payload */
                     if ($payload[0] === $id) {
                         unset($data['delayed'][$key]);
                         $removed = true;
@@ -172,7 +172,6 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             }
             if (!$removed && !empty($data['reserved'])) {
                 foreach ($data['reserved'] as $key => $payload) {
-                    /** @psalm-var array $payload */
                     if ($payload[0] === $id) {
                         unset($data['reserved'][$key]);
                         $removed = true;
@@ -191,52 +190,52 @@ class Queue extends CliQueue implements StatisticsProviderInterface
     /**
      * Reserves message for execute.
      *
-     * @return array|null payload
+     * @return array{int, string, int, int}|null payload
      */
     protected function reserve(): ?array
     {
-        $id = null;
-        $ttr = null;
-        $attempt = null;
-        $this->touchIndex(function (array &$data) use (&$id, &$ttr, &$attempt) {
-            /** @var array{reserved: array, delayed: array, waiting: array} $data */
+        $reservation = $this->touchIndex(function (array &$data): ?array {
             if (!empty($data['reserved'])) {
                 foreach ($data['reserved'] as $key => $payload) {
-                    /** @psalm-var array $payload */
                     if ((int)$payload[1] + (int)$payload[3] < time()) {
-                        /**
-                         * @psalm-var int $attempt
-                         */
-                        [$id, $ttr, $attempt, $time] = $payload;
+                        [$id, $ttr, $attempt] = $payload;
                         $data['reserved'][$key][2] = ++$attempt;
                         $data['reserved'][$key][3] = time();
-                        return;
+                        return [$id, $ttr, $attempt];
                     }
                 }
             }
 
-            if (!empty($data['delayed']) && (int)$data['delayed'][0][2] <= time()) {
-                [$id, $ttr, $time] = array_shift($data['delayed']);
+            $firstDelayed = empty($data['delayed']) ? null : reset($data['delayed']);
+            if ($firstDelayed && $firstDelayed[2] <= time()) {
+                [$id, $ttr] = array_shift($data['delayed']);
             } elseif (!empty($data['waiting'])) {
                 [$id, $ttr] = array_shift($data['waiting']);
+            } else {
+                return null;
             }
-            if ($id) {
-                $attempt = 1;
-                $data['reserved']["job$id"] = [$id, $ttr, $attempt, time()];
-            }
+
+            $data['reserved']["job$id"] = [$id, $ttr, 1, time()];
+            return [$id, $ttr, 1];
         });
 
-        if ($id) {
-            return [$id, file_get_contents("$this->path/job$id.data"), $ttr, $attempt];
+        if ($reservation === null) {
+            return null;
         }
 
-        return null;
+        [$id, $ttr, $attempt] = $reservation;
+        $message = file_get_contents("$this->path/job$id.data");
+        if ($message === false) {
+            throw new RuntimeException("Unable to read job file: $this->path/job$id.data");
+        }
+
+        return [$id, $message, $ttr, $attempt];
     }
 
     /**
      * Deletes reserved message.
      *
-     * @param array $payload
+     * @param array{int, string, int, int} $payload
      */
     protected function delete(array $payload): void
     {
@@ -247,7 +246,6 @@ class Queue extends CliQueue implements StatisticsProviderInterface
                 return;
             }
             foreach ($data['reserved'] as $key => $payload) {
-                /** @psalm-var array $payload */
                 if ($payload[0] === $id) {
                     unset($data['reserved'][$key]);
                     $removed = true;
@@ -268,10 +266,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
         if ($priority !== null) {
             throw new NotSupportedException('Job priority is not supported in the driver.');
         }
-        $id = 0;
-
-        $this->touchIndex(function (array &$data) use ($payload, $ttr, $delay, &$id) {
-            /** @var array{lastId: int, waiting: array, delayed: array} $data */
+        return $this->touchIndex(function (array &$data) use ($payload, $ttr, $delay): int {
             if (!isset($data['lastId'])) {
                 $data['lastId'] = 0;
             }
@@ -301,17 +296,17 @@ class Queue extends CliQueue implements StatisticsProviderInterface
                     return 0;
                 });
             }
+            return $id;
         });
-
-        /** @psalm-var int|string|null $id */
-        return $id;
     }
 
     /**
-     * @param callable $callback
+     * @template T
+     * @param callable(IndexData&): T $callback
+     * @return T
      * @throws InvalidConfigException
      */
-    private function touchIndex(callable $callback): void
+    private function touchIndex(callable $callback): mixed
     {
         $fileName = "$this->path/index.data";
         $isNew = !file_exists($fileName);
@@ -326,13 +321,13 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             fclose($file);
             throw new InvalidConfigException("Unable to flock index file: $fileName");
         }
-        $data = [];
-        $content = stream_get_contents($file);
-        if ($content !== '') {
-            $data = call_user_func($this->indexDeserializer, $content);
-        }
         try {
-            $callback($data);
+            $content = stream_get_contents($file);
+            if ($content === false) {
+                throw new RuntimeException("Unable to read index file: $fileName");
+            }
+            $data = $content === '' ? [] : call_user_func($this->indexDeserializer, $content);
+            $result = $callback($data);
             /** @var string $newContent */
             $newContent = call_user_func($this->indexSerializer, $data);
             if ($newContent !== $content) {
@@ -341,16 +336,18 @@ class Queue extends CliQueue implements StatisticsProviderInterface
                 fwrite($file, $newContent);
                 fflush($file);
             }
+
+            return $result;
         } finally {
             flock($file, LOCK_UN);
             fclose($file);
         }
     }
 
-    private StatisticsInterface $_statisticsProvider;
+    private StatisticsProvider $_statisticsProvider;
 
     /**
-     * @return StatisticsInterface
+     * @return StatisticsProvider
      */
     public function getStatisticsProvider(): StatisticsInterface
     {

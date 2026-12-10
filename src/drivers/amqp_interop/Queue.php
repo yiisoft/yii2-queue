@@ -13,9 +13,7 @@ namespace yii\queue\amqp_interop;
 use Enqueue\AmqpBunny\AmqpConnectionFactory as AmqpBunnyConnectionFactory;
 use Enqueue\AmqpExt\AmqpConnectionFactory as AmqpExtConnectionFactory;
 use Enqueue\AmqpLib\AmqpConnectionFactory as AmqpLibConnectionFactory;
-use Enqueue\AmqpTools\DelayStrategyAware;
 use Enqueue\AmqpTools\RabbitMqDlxDelayStrategy;
-use Interop\Amqp\AmqpConnectionFactory;
 use Interop\Amqp\AmqpConsumer;
 use Interop\Amqp\AmqpContext;
 use Interop\Amqp\AmqpDestination;
@@ -40,13 +38,13 @@ use yii\queue\cli\Queue as CliQueue;
  */
 class Queue extends CliQueue
 {
-    public const ATTEMPT = 'yii-attempt';
-    public const TTR = 'yii-ttr';
-    public const DELAY = 'yii-delay';
-    public const PRIORITY = 'yii-priority';
-    public const ENQUEUE_AMQP_LIB = 'enqueue/amqp-lib';
-    public const ENQUEUE_AMQP_EXT = 'enqueue/amqp-ext';
-    public const ENQUEUE_AMQP_BUNNY = 'enqueue/amqp-bunny';
+    public const string ATTEMPT = 'yii-attempt';
+    public const string TTR = 'yii-ttr';
+    public const string DELAY = 'yii-delay';
+    public const string PRIORITY = 'yii-priority';
+    public const string ENQUEUE_AMQP_LIB = 'enqueue/amqp-lib';
+    public const string ENQUEUE_AMQP_EXT = 'enqueue/amqp-ext';
+    public const string ENQUEUE_AMQP_BUNNY = 'enqueue/amqp-bunny';
 
     /**
      * The connection to the broker could be configured as an array of options
@@ -191,7 +189,7 @@ class Queue extends CliQueue
      * ]
      * ```
      *
-     * @var array
+     * @var array<string, mixed>
      * @since 2.3.3
      * @see https://www.rabbitmq.com/queues.html#optional-arguments
      */
@@ -249,7 +247,7 @@ class Queue extends CliQueue
      * ]
      * ```
      *
-     * @var array
+     * @var array<string, mixed>
      * @since 2.3.6
      */
     public array $setMessageHeaders = [];
@@ -306,7 +304,7 @@ class Queue extends CliQueue
         $queue = $this->getContext()->createQueue($this->queueName);
         $consumer = $this->getContext()->createConsumer($queue);
 
-        $callback = function (AmqpMessage $message, AmqpConsumer $consumer): callable|bool {
+        $callback = function (AmqpMessage $message, AmqpConsumer $consumer): bool {
             if ($message->isRedelivered()) {
                 $consumer->acknowledge($message);
 
@@ -345,7 +343,10 @@ class Queue extends CliQueue
     {
         $this->open();
 
-        /** @psalm-var AmqpContext */
+        if (!$this->context instanceof AmqpContext) {
+            throw new LogicException('Connection did not provide an AMQP context.');
+        }
+
         return $this->context;
     }
 
@@ -359,7 +360,7 @@ class Queue extends CliQueue
 
         $topic = $this->getContext()->createTopic($this->exchangeName);
 
-        /** @psalm-var AmqpMessage $message */
+        /** @var AmqpMessage $message */
         $message = $this->getContext()->createMessage($payload);
         $message->setDeliveryMode(AmqpMessage::DELIVERY_MODE_PERSISTENT);
         $message->setMessageId(uniqid('', true));
@@ -452,14 +453,11 @@ class Queue extends CliQueue
             return null !== $value;
         });
 
-        /** @var AmqpConnectionFactory $factory */
         $factory = new $connectionClass($config);
 
         $this->context = $factory->createContext();
 
-        if ($this->context instanceof DelayStrategyAware) {
-            $this->context->setDelayStrategy(new RabbitMqDlxDelayStrategy());
-        }
+        $this->context->setDelayStrategy(new RabbitMqDlxDelayStrategy());
     }
 
     protected function setupBroker(): void
@@ -468,18 +466,19 @@ class Queue extends CliQueue
             return;
         }
 
-        $this->queue = $this->createQueue();
+        $context = $this->getContext();
+        $this->queue = $context->createQueue($this->queueName);
         $this->queue->setFlags($this->queueFlags);
         $this->queue->setArguments($this->queueOptionalArguments);
-        $this->context->declareQueue($this->queue);
+        $context->declareQueue($this->queue);
 
         /** @var AmqpTopic $topic */
-        $topic = $this->context->createTopic($this->exchangeName);
+        $topic = $context->createTopic($this->exchangeName);
         $topic->setType($this->exchangeType);
         $topic->setFlags($this->exchangeFlags);
-        $this->context->declareTopic($topic);
+        $context->declareTopic($topic);
 
-        $this->context->bind(new AmqpBind($this->queue, $topic, $this->routingKey));
+        $context->bind(new AmqpBind($this->queue, $topic, $this->routingKey));
 
         $this->setupBrokerDone = true;
     }
@@ -503,8 +502,8 @@ class Queue extends CliQueue
         /** @var int $attempt */
         $attempt = $message->getProperty(self::ATTEMPT, 1);
 
-        /** @var AmqpMessage $newMessage */
-        $newMessage = $this->context->createMessage(
+        $context = $this->getContext();
+        $newMessage = $context->createMessage(
             $message->getBody(),
             $message->getProperties(),
             $message->getHeaders()
@@ -512,15 +511,9 @@ class Queue extends CliQueue
         $newMessage->setDeliveryMode($message->getDeliveryMode());
         $newMessage->setProperty(self::ATTEMPT, ++$attempt);
 
-        $this->context->createProducer()->send(
-            $this->context->createQueue($this->queueName),
+        $context->createProducer()->send(
+            $context->createQueue($this->queueName),
             $newMessage
         );
-    }
-
-    private function createQueue(): AmqpQueue
-    {
-        /** @psalm-var AmqpQueue */
-        return $this->getContext()->createQueue($this->queueName);
     }
 }

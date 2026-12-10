@@ -21,15 +21,15 @@ use yii\redis\Connection;
 /**
  * Redis Queue.
  *
- * @property-read StatisticsInterface $statisticsProvider
+ * @property-read StatisticsProvider $statisticsProvider
+ * @property-read Connection $connection
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */
 class Queue extends CliQueue implements StatisticsProviderInterface
 {
     /**
-     * @var Connection|array|string
-     * @psalm-var Connection
+     * @var Connection|array<string, mixed>|string
      */
     public Connection|string|array $redis = 'redis';
     /**
@@ -47,7 +47,13 @@ class Queue extends CliQueue implements StatisticsProviderInterface
     public function init(): void
     {
         parent::init();
-        $this->redis = Instance::ensure($this->redis, Connection::class);
+        $this->getConnection();
+    }
+
+    /** @internal */
+    public function getConnection(): Connection
+    {
+        return $this->redis = Instance::ensure($this->redis, Connection::class);
     }
 
     /**
@@ -65,10 +71,6 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             while ($canContinue()) {
                 if (($payload = $this->reserve($timeout)) !== null) {
                     [$id, $message, $ttr, $attempt] = $payload;
-                    /**
-                     * @psalm-var int|string $id
-                     * @psalm-var string $message
-                     */
                     if ($this->handleMessage($id, $message, (int)$ttr, (int)$attempt)) {
                         $this->delete($id);
                     }
@@ -88,11 +90,12 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             throw new InvalidArgumentException("Unknown message ID: $id.");
         }
 
-        if ($this->redis->hexists("$this->channel.attempts", $id)) {
+        $redis = $this->getConnection();
+        if ($redis->hexists("$this->channel.attempts", $id)) {
             return self::STATUS_RESERVED;
         }
 
-        if ($this->redis->hexists("$this->channel.messages", $id)) {
+        if ($redis->hexists("$this->channel.messages", $id)) {
             return self::STATUS_WAITING;
         }
 
@@ -106,10 +109,11 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     public function clear(): void
     {
-        while (!$this->redis->set("$this->channel.moving_lock", true, 'NX')) {
+        $redis = $this->getConnection();
+        while (!$redis->set("$this->channel.moving_lock", true, 'NX')) {
             usleep(10000);
         }
-        $this->redis->executeCommand('DEL', $this->redis->keys("$this->channel.*"));
+        $redis->executeCommand('DEL', $redis->keys("$this->channel.*"));
     }
 
     /**
@@ -121,14 +125,15 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     public function remove(int $id): bool
     {
-        while (!$this->redis->set("$this->channel.moving_lock", true, 'NX', 'EX', 1)) {
+        $redis = $this->getConnection();
+        while (!$redis->set("$this->channel.moving_lock", true, 'NX', 'EX', 1)) {
             usleep(10000);
         }
-        if ($this->redis->hdel("$this->channel.messages", $id)) {
-            $this->redis->zrem("$this->channel.delayed", $id);
-            $this->redis->zrem("$this->channel.reserved", $id);
-            $this->redis->lrem("$this->channel.waiting", 0, $id);
-            $this->redis->hdel("$this->channel.attempts", $id);
+        if ($redis->hdel("$this->channel.messages", $id)) {
+            $redis->zrem("$this->channel.delayed", $id);
+            $redis->zrem("$this->channel.reserved", $id);
+            $redis->lrem("$this->channel.waiting", 0, $id);
+            $redis->hdel("$this->channel.attempts", $id);
 
             return true;
         }
@@ -138,12 +143,13 @@ class Queue extends CliQueue implements StatisticsProviderInterface
 
     /**
      * @param int $timeout timeout
-     * @return array|null payload
+     * @return array{int|string, string, string, int|string}|null payload
      */
     protected function reserve(int $timeout): ?array
     {
+        $redis = $this->getConnection();
         // Moves delayed and reserved jobs into waiting list with lock for one second
-        if ($this->redis->set("$this->channel.moving_lock", true, 'NX', 'EX', 1)) {
+        if ($redis->set("$this->channel.moving_lock", true, 'NX', 'EX', 1)) {
             $this->moveExpired("$this->channel.delayed");
             $this->moveExpired("$this->channel.reserved");
         }
@@ -151,26 +157,26 @@ class Queue extends CliQueue implements StatisticsProviderInterface
         // Find a new waiting message
         $id = null;
         if (!$timeout) {
-            $id = $this->redis->rpop("$this->channel.waiting");
-        } elseif ($result = $this->redis->brpop("$this->channel.waiting", $timeout)) {
-            /** @psalm-var array $result */
+            $id = $redis->rpop("$this->channel.waiting");
+        } elseif ($result = $redis->brpop("$this->channel.waiting", $timeout)) {
+            /** @var array{string, string} $result */
             $id = $result[1];
         }
         if (!$id) {
             return null;
         }
 
-        $payload = $this->redis->hget("$this->channel.messages", $id);
+        $payload = $redis->hget("$this->channel.messages", $id);
         if (null === $payload) {
             return null;
         }
 
         /**
-         * @psalm-var string $payload
+         * @var string $payload
          */
         [$ttr, $message] = explode(';', $payload, 2);
-        $this->redis->zadd("$this->channel.reserved", time() + (int)$ttr, $id);
-        $attempt = $this->redis->hincrby("$this->channel.attempts", $id, 1);
+        $redis->zadd("$this->channel.reserved", time() + (int)$ttr, $id);
+        $attempt = $redis->hincrby("$this->channel.attempts", $id, 1);
 
         return [$id, $message, $ttr, $attempt];
     }
@@ -180,12 +186,13 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     protected function moveExpired(string $from): void
     {
+        $redis = $this->getConnection();
         $now = time();
-        if ($expired = $this->redis->zrevrangebyscore($from, $now, '-inf')) {
+        if ($expired = $redis->zrevrangebyscore($from, $now, '-inf')) {
             foreach ($expired as $id) {
-                $this->redis->rpush("$this->channel.waiting", $id);
+                $redis->rpush("$this->channel.waiting", $id);
             }
-            $this->redis->zremrangebyscore($from, '-inf', $now);
+            $redis->zremrangebyscore($from, '-inf', $now);
         }
     }
 
@@ -196,9 +203,10 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     protected function delete(int|string $id): void
     {
-        $this->redis->zrem("$this->channel.reserved", $id);
-        $this->redis->hdel("$this->channel.attempts", $id);
-        $this->redis->hdel("$this->channel.messages", $id);
+        $redis = $this->getConnection();
+        $redis->zrem("$this->channel.reserved", $id);
+        $redis->hdel("$this->channel.attempts", $id);
+        $redis->hdel("$this->channel.messages", $id);
     }
 
     /**
@@ -210,22 +218,23 @@ class Queue extends CliQueue implements StatisticsProviderInterface
             throw new NotSupportedException('Job priority is not supported in the driver.');
         }
 
+        $redis = $this->getConnection();
         /** @var string|int $id */
-        $id = $this->redis->incr("$this->channel.message_id");
-        $this->redis->hset("$this->channel.messages", $id, "$ttr;$payload");
+        $id = $redis->incr("$this->channel.message_id");
+        $redis->hset("$this->channel.messages", $id, "$ttr;$payload");
         if (!$delay) {
-            $this->redis->lpush("$this->channel.waiting", $id);
+            $redis->lpush("$this->channel.waiting", $id);
         } else {
-            $this->redis->zadd("$this->channel.delayed", time() + $delay, $id);
+            $redis->zadd("$this->channel.delayed", time() + $delay, $id);
         }
 
         return $id;
     }
 
-    private StatisticsInterface $_statisticsProvider;
+    private StatisticsProvider $_statisticsProvider;
 
     /**
-     * @return StatisticsInterface
+     * @return StatisticsProvider
      */
     public function getStatisticsProvider(): StatisticsInterface
     {

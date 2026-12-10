@@ -25,10 +25,6 @@ abstract class Action extends BaseAction
      * @var Queue
      */
     public Queue $queue;
-    /**
-     * @inheritdoc
-     */
-    public $controller;
 
     /**
      * @inheritdoc
@@ -37,15 +33,22 @@ abstract class Action extends BaseAction
     {
         parent::init();
 
-        if ($this->controller instanceof Command) {
-            $this->queue = $this->controller->queue;
+        $controller = $this->getConsoleController();
+        $queue = $controller instanceof Command ? ($controller->queue ?? null) : ($this->queue ?? null);
+        if ($queue === null) {
+            throw new InvalidConfigException('A CLI queue must be configured for this action.');
         }
-        if (!($this->controller instanceof ConsoleController)) {
+
+        $this->queue = $queue;
+    }
+
+    protected function getConsoleController(): ConsoleController
+    {
+        if (!$this->controller instanceof ConsoleController) {
             throw new InvalidConfigException('The controller must be console controller.');
         }
-        if (!($this->queue instanceof Queue)) {
-            throw new InvalidConfigException('The queue must be cli queue.');
-        }
+
+        return $this->controller;
     }
 
     /**
@@ -54,6 +57,6 @@ abstract class Action extends BaseAction
      */
     protected function format(string $string): string
     {
-        return call_user_func_array([$this->controller, 'ansiFormat'], func_get_args());
+        return call_user_func_array([$this->getConsoleController(), 'ansiFormat'], func_get_args());
     }
 }

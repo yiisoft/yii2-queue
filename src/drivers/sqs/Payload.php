@@ -10,8 +10,18 @@ declare(strict_types=1);
 
 namespace yii\queue\sqs;
 
+/**
+ * @phpstan-type Message array{
+ *     MessageAttributes: array{TTR: array{StringValue: string}},
+ *     Body: string,
+ *     MessageId: string|int,
+ *     ReceiptHandle: string,
+ *     Attributes: array{ApproximateReceiveCount: string}
+ * }
+ */
 class Payload
 {
+    /** @var list<Message> */
     public array $messages = [];
     public int $ttr = 0;
     public mixed $receiptHandle = null;
@@ -20,22 +30,13 @@ class Payload
     public int $attempt = 0;
 
     /**
-     * @param array{Messages: array} $response
+     * @param array{Messages?: list<Message>} $response
      */
     public function __construct(array $response)
     {
         $this->messages = $response['Messages'] ?? [];
         if (!empty($this->messages)) {
-            $messages = $this->messages;
-            /** @var array{
-             *     MessageAttributes: array<array>,
-             *     Body: string,
-             *     MessageId: string|int,
-             *     ReceiptHandle: mixed,
-             *     Attributes: array
-             * } $message
-             */
-            $message = reset($messages);
+            $message = reset($this->messages);
 
             $this->ttr = (int)$message['MessageAttributes']['TTR']['StringValue'];
             $this->body = $message['Body'];
