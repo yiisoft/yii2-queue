@@ -105,6 +105,39 @@ Yii::$app->queue->isDone($id);
 **Important:** The AMQP Interop and AWS SQS drivers don't support job statuses.
 
 
+Looking up job details by ID
+----------------------------
+
+The queue has no portable `getJob($id)` method. A driver may discard the message after execution.
+For example, the [DB driver](driver-db.md) deletes released jobs by default.
+If you need a history, record the properties you need when the job is pushed.
+
+For the `DownloadJob` above, register a listener once during application bootstrap in each process that pushes jobs.
+This example assumes an application table named `job_history` with columns for the queue name, message ID and file name.
+
+```php
+Yii::$app->queue->on(\yii\queue\Queue::EVENT_AFTER_PUSH, static function (\yii\queue\PushEvent $event) {
+    if ($event->id === null || !($event->job instanceof DownloadJob)) {
+        return;
+    }
+
+    Yii::$app->db->createCommand()->insert('{{%job_history}}', [
+        'queue_name' => 'queue',
+        'message_id' => (string) $event->id,
+        'file_name' => basename($event->job->file),
+    ])->execute();
+});
+```
+
+Use the queue name and message ID together when looking up the record. Store the ID as a string because
+some drivers return non-numeric IDs. On drivers that support status queries, call
+`Yii::$app->queue->status($id)` for the current state. To distinguish successful execution from errors,
+record `EVENT_AFTER_EXEC` and `EVENT_AFTER_ERROR` in the worker as well, taking [retries](retryable.md) into account.
+
+Keep sensitive properties such as signed download URLs out of the history.
+The listener runs after the push. If the history insert fails, the job may already be queued.
+
+
 Messaging third party workers
 -----------------------------
 
