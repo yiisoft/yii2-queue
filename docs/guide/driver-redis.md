@@ -17,7 +17,7 @@ return [
             'class' => \yii\redis\Connection::class,
             // ...
 
-            // retry connecting after connection has timed out
+            // Check client retry behavior before enabling retries.
             // Requires yiisoft/yii2-redis ~2.1.0.
             'retries' => 1,
         ],
@@ -29,6 +29,29 @@ return [
     ],
 ];
 ```
+
+Long-running jobs and idle connections
+--------------------------------------
+
+If a worker reports `Failed to read from socket` on `ZREM <channel>.reserved` after a long job,
+the job may already have finished. The worker uses this command to remove the reservation after
+handling the message. Check the job's effects before submitting it again.
+
+Compare the job duration with the idle connection limits on Redis and any proxy between Redis
+and the worker. The worker can go that long without sending a Redis command. If the connection
+expires, check whether the idle limits can be extended to cover the job.
+
+A socket error alone does not tell you whether Redis executed the command. Check which failures
+your version of `yiisoft/yii2-redis` retries before enabling `retries`. Reconnecting cannot recover
+a lost reply. Repeating `ZREM` for the same reservation may remove nothing if the first call succeeded.
+Replaying `BRPOP` can remove a second message while the first is never recorded as reserved.
+Check for missing jobs as well as duplicate execution, and make jobs safe to repeat if a reservation
+expires before the worker acknowledges completion.
+
+The `queue/listen` timeout controls how long the worker waits for the next message.
+Set the job's [time to reserve](retryable.md) separately to cover its expected execution time.
+Neither setting keeps an idle Redis connection open.
+
 
 Console
 -------
