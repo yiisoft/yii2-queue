@@ -30,6 +30,24 @@ return [
 ];
 ```
 
+Long-running jobs and idle connections
+--------------------------------------
+
+If a worker reports `Failed to read from socket` on `ZREM <channel>.reserved` after a long job,
+the job may already have finished. The worker uses this command to remove the reservation after
+handling the message. Check the job's effects before submitting it again.
+
+Compare the job duration with the idle connection limits on Redis and any proxy between Redis
+and the worker. The worker can go that long without sending a Redis command. If the connection
+expires, review the `retries` setting on the Redis connection used by the queue, as shown above.
+The connection retries a command, so a lost reply can result in a command being sent twice.
+Make jobs safe to repeat if a reservation expires before the worker can acknowledge completion.
+
+The `queue/listen` timeout controls how long the worker waits for the next message.
+Set the job's [time to reserve](retryable.md) separately to cover its expected execution time.
+Neither setting keeps an idle Redis connection open.
+
+
 Console
 -------
 
