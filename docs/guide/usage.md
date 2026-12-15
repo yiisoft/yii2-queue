@@ -116,26 +116,37 @@ For the `DownloadJob` above, register a listener once during application bootstr
 This example assumes an application table named `job_history` with columns for the queue name, message ID and file name.
 
 ```php
-Yii::$app->queue->on(\yii\queue\Queue::EVENT_AFTER_PUSH, static function (\yii\queue\PushEvent $event) {
+$queueName = 'queue'; // Use a distinct component ID for each queue.
+Yii::$app->get($queueName)->on(\yii\queue\Queue::EVENT_AFTER_PUSH, static function (\yii\queue\PushEvent $event) use ($queueName) {
     if ($event->id === null || !($event->job instanceof DownloadJob)) {
         return;
     }
 
-    Yii::$app->db->createCommand()->insert('{{%job_history}}', [
-        'queue_name' => 'queue',
-        'message_id' => (string) $event->id,
-        'file_name' => basename($event->job->file),
-    ])->execute();
+    try {
+        Yii::$app->db->createCommand()->insert('{{%job_history}}', [
+            'queue_name' => $queueName,
+            'message_id' => (string) $event->id,
+            'file_name' => basename($event->job->file),
+        ])->execute();
+    } catch (\Throwable $error) {
+        Yii::warning('Could not record job history for ' . $queueName, __METHOD__);
+    }
 });
 ```
 
-Use the queue name and message ID together when looking up the record. Store the ID as a string because
-some drivers return non-numeric IDs. On drivers that support status queries, call
-`Yii::$app->queue->status($id)` for the current state. To distinguish successful execution from errors,
-record `EVENT_AFTER_EXEC` and `EVENT_AFTER_ERROR` in the worker as well, taking [retries](retryable.md) into account.
+The queue has already accepted the job when this listener runs. Keep history writes best-effort
+so a logging failure does not prompt the caller to enqueue a duplicate. Keep sensitive properties
+such as signed download URLs out of the history.
 
-Keep sensitive properties such as signed download URLs out of the history.
-The listener runs after the push. If the history insert fails, the job may already be queued.
+Look up records by queue name and message ID together. Store IDs as strings to accommodate
+non-numeric IDs. For drivers supporting status queries, pass the original ID type to
+`Yii::$app->get($queueName)->status($id)`. The synchronous driver requires an integer and
+tracks jobs only in the current queue instance.
+
+To track outcomes, append separate `EVENT_AFTER_EXEC` and `EVENT_AFTER_ERROR` records in the
+worker, including the attempt number for [retries](retryable.md). A fast worker can finish before
+the push record exists. Allow events to arrive in either order and catch history write failures
+in the worker too, so a completed job is not retried because logging failed.
 
 
 Messaging third party workers
