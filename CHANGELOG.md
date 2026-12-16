@@ -4,6 +4,8 @@ Yii2 Queue Extension Change Log
 3.1.0 under development
 ---
 
+- Bug #601: Report a message whose job cannot be created because of an `\Error`, such as a `TypeError`, as an `InvalidJobException` instead of stopping the worker (@shaurya703)
+
 
 3.0.2 December 07, 2026
 ---
