@@ -19,6 +19,7 @@ use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
 use Throwable;
 use Yii;
+use yii\base\InvalidArgumentException;
 use yii\log\Target;
 use yii\queue\beanstalk\Queue;
 use yii\queue\Queue as BaseQueue;
@@ -49,6 +50,28 @@ final class QueueTest extends CliTestCase
 
         $this->assertTrue($isWaiting);
         $this->assertTrue($isDone);
+    }
+
+    public function testReservedStatus(): void
+    {
+        $queue = $this->getQueue();
+        $reserved = false;
+        $queue->messageHandler = static function (int|string $id) use ($queue, &$reserved): bool {
+            $reserved = $queue->isReserved($id);
+            return true;
+        };
+
+        $queue->push($this->createSimpleJob());
+        $queue->run(false);
+
+        $this->assertTrue($reserved);
+    }
+
+    public function testInvalidStatusId(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unknown message ID: 0.');
+        $this->getQueue()->status(0);
     }
 
     public function testPriority(): void
