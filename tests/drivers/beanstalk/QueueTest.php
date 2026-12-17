@@ -12,7 +12,6 @@ namespace tests\drivers\beanstalk;
 
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\JobId;
-use Pheanstalk\Values\JobState;
 use Pheanstalk\Values\TubeName;
 use RuntimeException;
 use tests\app\PriorityJob;
@@ -184,41 +183,44 @@ final class QueueTest extends CliTestCase
         $this->assertSame(100, $connection->statsJob(new JobId($id))->priority);
     }
 
-    public function testRetryAfterTtrExpired(): void
+    public function testRetryAfterReservationLost(): void
     {
-        $queue = $this->getQueue();
-        $connection = Pheanstalk::create($queue->host, $queue->port);
-        $attempts = 0;
-        $expired = false;
-        $queue->messageHandler = static function (int|string $id) use ($connection, &$attempts, &$expired): bool {
-            if (++$attempts > 1) {
-                return true;
+        $config = [
+            'host' => $this->getQueue()->host,
+            'port' => $this->getQueue()->port,
+            'tube' => 'retry-' . bin2hex(random_bytes(8)),
+        ];
+        $queue = new class($config) extends Queue {
+            #[\Override]
+            public function getPheanstalk(): Pheanstalk
+            {
+                return parent::getPheanstalk();
+            }
+        };
+        $connection = $queue->getPheanstalk();
+        $attempts = [];
+        $queue->messageHandler = static function (int|string $id) use ($connection, &$attempts): bool {
+            $attempts[] = $id;
+            if (count($attempts) === 1) {
+                // Reproduce the state after TTR expiry: the job is ready before the worker tries to release it.
+                $connection->release(new JobId($id));
+                return false;
             }
 
-            // Wait until beanstalkd has actually returned the job to the ready queue.
-            $job = new JobId($id);
-            $deadline = hrtime(true) + 5_000_000_000;
-            do {
-                usleep(50_000);
-                $stats = $connection->statsJob($job);
-                $expired = $stats->timeouts === 1 && $stats->state === JobState::READY;
-            } while (!$expired && hrtime(true) < $deadline);
-
-            return false;
+            return true;
         };
 
         $previousLogger = Yii::getLogger();
         $logger = new Logger(['flushInterval' => 0]);
         Yii::setLogger($logger);
         try {
-            $id = $queue->ttr(1)->push($this->createSimpleJob());
+            $id = $queue->ttr(60)->push($this->createSimpleJob());
             $queue->run(false);
         } finally {
             Yii::setLogger($previousLogger);
         }
 
-        $this->assertTrue($expired, 'Beanstalkd did not return the expired job to the ready queue.');
-        $this->assertSame(2, $attempts);
+        $this->assertSame([$id, $id], $attempts);
         $this->assertFalse($this->jobIsExists($id));
 
         $warnings = array_filter(
