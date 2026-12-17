@@ -44,6 +44,17 @@ final class JobEventTest extends TestCase
         $this->assertArrayHasKey(Queue::EVENT_AFTER_ERROR, $eventCounter[$jobId]);
     }
 
+    public function testMessageThatCannotBeInstantiatedIsInvalidJob(): void
+    {
+        $queue = new SyncQueue();
+
+        // `SimpleJob::$uid` is a string, so unserializing an int into it throws a TypeError
+        [$job, $error] = $queue->unserializeMessage('O:19:"tests\\app\\SimpleJob":1:{s:3:"uid";i:5;}');
+
+        $this->assertNull($job);
+        $this->assertInstanceOf(InvalidJobException::class, $error);
+    }
+
     public function testExecResult(): void
     {
         $queue = new SyncQueue(['as closure' => ClosureBehavior::class]);

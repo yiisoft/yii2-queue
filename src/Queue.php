@@ -253,7 +253,7 @@ abstract class Queue extends Component
     {
         try {
             $job = $this->getSerializer()->unserialize($serialized);
-        } catch (\Exception $e) {
+        } catch (Throwable $e) {
             return [null, new InvalidJobException($serialized, $e->getMessage(), 0, $e)];
         }
 
