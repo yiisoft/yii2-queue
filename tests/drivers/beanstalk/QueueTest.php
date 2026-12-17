@@ -12,6 +12,7 @@ namespace tests\drivers\beanstalk;
 
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\JobId;
+use Pheanstalk\Values\JobState;
 use Pheanstalk\Values\TubeName;
 use RuntimeException;
 use tests\app\PriorityJob;
@@ -20,7 +21,7 @@ use tests\drivers\CliTestCase;
 use Throwable;
 use Yii;
 use yii\base\InvalidArgumentException;
-use yii\log\Target;
+use yii\log\Logger;
 use yii\queue\beanstalk\Queue;
 use yii\queue\Queue as BaseQueue;
 
@@ -186,49 +187,45 @@ final class QueueTest extends CliTestCase
     public function testRetryAfterTtrExpired(): void
     {
         $queue = $this->getQueue();
+        $connection = Pheanstalk::create($queue->host, $queue->port);
         $attempts = 0;
-        $queue->messageHandler = static function () use (&$attempts) {
-            $attempts++;
-            if ($attempts === 1) {
-                // The job runs longer than its TTR, so beanstalkd returns it to the ready queue itself.
-                sleep(3);
-                return false;
+        $expired = false;
+        $queue->messageHandler = static function (int|string $id) use ($connection, &$attempts, &$expired): bool {
+            if (++$attempts > 1) {
+                return true;
             }
-            return true;
+
+            // Wait until beanstalkd has actually returned the job to the ready queue.
+            $job = new JobId($id);
+            $deadline = hrtime(true) + 5_000_000_000;
+            do {
+                usleep(50_000);
+                $stats = $connection->statsJob($job);
+                $expired = $stats->timeouts === 1 && $stats->state === JobState::READY;
+            } while (!$expired && hrtime(true) < $deadline);
+
+            return false;
         };
 
-        // The logger flushes its messages when there are too many of them, so they are caught by a target.
-        $target = new class() extends Target {
-            /** @var array<int, array<int, mixed>> */
-            public array $exported = [];
-
-            public function export(): void
-            {
-                array_push($this->exported, ...$this->messages);
-            }
-        };
-        $target->setLevels(['warning']);
-        $target->categories = [BaseQueue::class];
-        $target->logVars = [];
-        $target->exportInterval = 1;
-        $this->assertNotNull(Yii::$app);
-        $log = Yii::$app->getLog();
-        $log->targets['retryAfterTtrExpired'] = $target;
-
+        $previousLogger = Yii::getLogger();
+        $logger = new Logger(['flushInterval' => 0]);
+        Yii::setLogger($logger);
         try {
             $id = $queue->ttr(1)->push($this->createSimpleJob());
             $queue->run(false);
-            Yii::getLogger()->flush();
         } finally {
-            unset($log->targets['retryAfterTtrExpired']);
+            Yii::setLogger($previousLogger);
         }
 
-        $this->assertEquals(2, $attempts);
+        $this->assertTrue($expired, 'Beanstalkd did not return the expired job to the ready queue.');
+        $this->assertSame(2, $attempts);
         $this->assertFalse($this->jobIsExists($id));
 
         $warnings = array_filter(
-            $target->exported,
-            static fn (array $message) => str_starts_with((string)$message[0], "[$id] Job is not released for retry")
+            $logger->messages,
+            static fn (array $message): bool => $message[1] === Logger::LEVEL_WARNING
+                && $message[2] === BaseQueue::class
+                && str_starts_with((string)$message[0], "[$id] Job is not released for retry")
         );
         $this->assertCount(1, $warnings);
     }
