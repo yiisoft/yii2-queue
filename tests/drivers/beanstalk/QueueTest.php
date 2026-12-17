@@ -19,7 +19,8 @@ use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
 use Throwable;
 use Yii;
-use yii\log\Target;
+use yii\base\InvalidArgumentException;
+use yii\log\Logger;
 use yii\queue\beanstalk\Queue;
 use yii\queue\Queue as BaseQueue;
 
@@ -49,6 +50,28 @@ final class QueueTest extends CliTestCase
 
         $this->assertTrue($isWaiting);
         $this->assertTrue($isDone);
+    }
+
+    public function testReservedStatus(): void
+    {
+        $queue = $this->getQueue();
+        $reserved = false;
+        $queue->messageHandler = static function (int|string $id) use ($queue, &$reserved): bool {
+            $reserved = $queue->isReserved($id);
+            return true;
+        };
+
+        $queue->push($this->createSimpleJob());
+        $queue->run(false);
+
+        $this->assertTrue($reserved);
+    }
+
+    public function testInvalidStatusId(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unknown message ID: 0.');
+        $this->getQueue()->status(0);
     }
 
     public function testPriority(): void
@@ -160,52 +183,51 @@ final class QueueTest extends CliTestCase
         $this->assertSame(100, $connection->statsJob(new JobId($id))->priority);
     }
 
-    public function testRetryAfterTtrExpired(): void
+    public function testRetryAfterReservationLost(): void
     {
-        $queue = $this->getQueue();
-        $attempts = 0;
-        $queue->messageHandler = static function () use (&$attempts) {
-            $attempts++;
-            if ($attempts === 1) {
-                // The job runs longer than its TTR, so beanstalkd returns it to the ready queue itself.
-                sleep(3);
+        $config = [
+            'host' => $this->getQueue()->host,
+            'port' => $this->getQueue()->port,
+            'tube' => 'retry-' . bin2hex(random_bytes(8)),
+        ];
+        $queue = new class($config) extends Queue {
+            #[\Override]
+            public function getPheanstalk(): Pheanstalk
+            {
+                return parent::getPheanstalk();
+            }
+        };
+        $connection = $queue->getPheanstalk();
+        $attempts = [];
+        $queue->messageHandler = static function (int|string $id) use ($connection, &$attempts): bool {
+            $attempts[] = $id;
+            if (count($attempts) === 1) {
+                // Reproduce the state after TTR expiry: the job is ready before the worker tries to release it.
+                $connection->release(new JobId($id));
                 return false;
             }
+
             return true;
         };
 
-        // The logger flushes its messages when there are too many of them, so they are caught by a target.
-        $target = new class() extends Target {
-            /** @var array<int, array<int, mixed>> */
-            public array $exported = [];
-
-            public function export(): void
-            {
-                array_push($this->exported, ...$this->messages);
-            }
-        };
-        $target->setLevels(['warning']);
-        $target->categories = [BaseQueue::class];
-        $target->logVars = [];
-        $target->exportInterval = 1;
-        $this->assertNotNull(Yii::$app);
-        $log = Yii::$app->getLog();
-        $log->targets['retryAfterTtrExpired'] = $target;
-
+        $previousLogger = Yii::getLogger();
+        $logger = new Logger(['flushInterval' => 0]);
+        Yii::setLogger($logger);
         try {
-            $id = $queue->ttr(1)->push($this->createSimpleJob());
+            $id = $queue->ttr(60)->push($this->createSimpleJob());
             $queue->run(false);
-            Yii::getLogger()->flush();
         } finally {
-            unset($log->targets['retryAfterTtrExpired']);
+            Yii::setLogger($previousLogger);
         }
 
-        $this->assertEquals(2, $attempts);
+        $this->assertSame([$id, $id], $attempts);
         $this->assertFalse($this->jobIsExists($id));
 
         $warnings = array_filter(
-            $target->exported,
-            static fn (array $message) => str_starts_with((string)$message[0], "[$id] Job is not released for retry")
+            $logger->messages,
+            static fn (array $message): bool => $message[1] === Logger::LEVEL_WARNING
+                && $message[2] === BaseQueue::class
+                && str_starts_with((string)$message[0], "[$id] Job is not released for retry")
         );
         $this->assertCount(1, $warnings);
     }
