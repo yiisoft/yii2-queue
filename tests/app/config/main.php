@@ -23,7 +23,7 @@ use yii\queue\stomp\Queue as StompQueue;
 use yii\queue\sync\Queue as SyncQueue;
 use yii\redis\Connection as RedisConnection;
 
-if (version_compare(PHP_VERSION, '8.5.0') >= 0) {
+if (class_exists(Pdo\Mysql::class)) {
     $mysqlAttributes = [
         Pdo\Mysql::ATTR_INIT_COMMAND => 'SET sql_mode = "STRICT_ALL_TABLES"',
     ];

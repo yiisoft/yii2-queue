@@ -79,13 +79,11 @@ final class ClosureTest extends TestCase
         return $this->_queue;
     }
 
-    private $_queue;
+    private ?Queue $_queue = null;
 
     protected function tearDown(): void
     {
-        foreach (glob(Yii::getAlias('@runtime/job-*.lock')) as $fileName) {
-            unlink($fileName);
-        }
+        $this->removeRuntimeFiles('job-*.lock');
         parent::tearDown();
     }
 }

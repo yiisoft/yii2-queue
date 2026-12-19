@@ -50,20 +50,15 @@ abstract class AmqpTestCase extends CliTestCase
     protected function getQueue(bool $createObject = false): Queue
     {
         if ($createObject) {
-            /** @var Queue $object */
-            $object = Yii::createObject(array_merge(
-                $this->getConnectionConfig(),
-                [
-                    'class' => Queue::class,
-                    'password' => getenv('RABBITMQ_PASSWORD') ?: 'guest',
-                    'queueOptionalArguments' => ['x-max-priority' => 10],
-                    'queueName' => 'queue-interop',
-                    'exchangeName' => 'exchange-interop',
-                ]
-            ));
-            return $object;
+            return Yii::createObject([
+                'class' => Queue::class,
+                'password' => getenv('RABBITMQ_PASSWORD') ?: 'guest',
+                'queueOptionalArguments' => ['x-max-priority' => 10],
+                'queueName' => 'queue-interop',
+                'exchangeName' => 'exchange-interop',
+            ] + $this->getConnectionConfig());
         }
-        return Yii::$app->amqpInteropQueue;
+        return $this->getQueueComponent('amqpInteropQueue', Queue::class);
     }
 
     /**
@@ -80,6 +75,8 @@ abstract class AmqpTestCase extends CliTestCase
         ));
         $context = $factory->createContext();
 
+        $this->assertNotNull($this->queueName);
+        $this->assertNotNull($this->exchangeName);
         $queue = $context->createQueue($this->queueName);
         $queue->addFlag($this->flags);
         $queue->setArguments(['x-max-priority' => 10]);
@@ -99,7 +96,7 @@ abstract class AmqpTestCase extends CliTestCase
     {
         return new AMQPStreamConnection(
             getenv('RABBITMQ_HOST') ?: 'localhost',
-            getenv('RABBITMQ_PORT') ?: 5672,
+            (int) (getenv('RABBITMQ_PORT') ?: 5672),
             getenv('RABBITMQ_USER') ?: 'guest',
             getenv('RABBITMQ_PASSWORD') ?: 'guest'
         );
@@ -114,12 +111,13 @@ abstract class AmqpTestCase extends CliTestCase
         }
     }
 
+    /** @return array{host: string, user: string, port: int} */
     private function getConnectionConfig(): array
     {
         return [
             'host' => getenv('RABBITMQ_HOST') ?: 'localhost',
             'user' => getenv('RABBITMQ_USER') ?: 'guest',
-            'port' => getenv('RABBITMQ_PORT') ?: 5672,
+            'port' => (int) (getenv('RABBITMQ_PORT') ?: 5672),
         ];
     }
 }

@@ -43,7 +43,7 @@ abstract class Queue extends BaseQueue implements BootstrapInterface
     public const EVENT_WORKER_STOP = 'workerStop';
 
     /**
-     * @var array|string
+     * @var class-string<LoopInterface>|array{class?: class-string<LoopInterface>, __class?: class-string<LoopInterface>, ...}
      * @since 2.0.2
      */
     public string|array $loopConfig = SignalLoop::class;
@@ -52,7 +52,7 @@ abstract class Queue extends BaseQueue implements BootstrapInterface
      */
     public string $commandClass = Command::class;
     /**
-     * @var array of additional options of command
+     * @var array<string, mixed> of additional options of command
      */
     public array $commandOptions = [];
     /**
@@ -72,7 +72,7 @@ abstract class Queue extends BaseQueue implements BootstrapInterface
      */
     protected function getCommandId(): string
     {
-        foreach (Yii::$app->getComponents(false) as $id => $component) {
+        foreach (Yii::$app?->getComponents(false) ?? [] as $id => $component) {
             if ($component === $this) {
                 return Inflector::camel2id((string)$id);
             }
@@ -102,18 +102,19 @@ abstract class Queue extends BaseQueue implements BootstrapInterface
      */
     protected function runWorker(callable $handler): ?int
     {
-        $this->workerPid = getmypid();
-        /** @var LoopInterface $loop */
+        $this->workerPid = getmypid() ?: null;
         $loop = Yii::createObject($this->loopConfig, [$this]);
 
         $event = new WorkerEvent(['loop' => $loop]);
         $this->trigger(self::EVENT_WORKER_START, $event);
-        if ($event->exitCode !== null) {
-            return $event->exitCode;
+        $exitCode = $event->exitCode;
+        if ($exitCode !== null) {
+            $this->workerPid = null;
+            return $exitCode;
         }
 
         try {
-            $handler(function () use ($loop, $event) {
+            $handler(function () use ($loop, $event): bool {
                 $this->trigger(self::EVENT_WORKER_LOOP, $event);
                 return $event->exitCode === null && $loop->canContinue();
             });

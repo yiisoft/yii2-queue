@@ -10,7 +10,6 @@ declare(strict_types=1);
 
 namespace tests\drivers\db;
 
-use Yii;
 use yii\queue\db\Queue;
 
 /**
@@ -22,6 +21,6 @@ final class PgsqlQueueTest extends TestCase
 {
     protected function getQueue(): Queue
     {
-        return Yii::$app->pgsqlQueue;
+        return $this->getQueueComponent('pgsqlQueue', Queue::class);
     }
 }

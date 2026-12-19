@@ -27,6 +27,9 @@ abstract class CliTestCase extends TestCase
      */
     private array $processes = [];
 
+    /**
+     * @param list<int|string|null> $cmd
+     */
     protected function runProcess(array $cmd): void
     {
         $cmd = $this->prepareCmd($cmd);
@@ -40,6 +43,9 @@ abstract class CliTestCase extends TestCase
         );
     }
 
+    /**
+     * @param list<int|string|null> $cmd
+     */
     protected function startProcess(array $cmd): Process
     {
         $process = new Process($this->prepareCmd($cmd));
@@ -52,6 +58,10 @@ abstract class CliTestCase extends TestCase
         return $process;
     }
 
+    /**
+     * @param list<int|string|null> $cmd
+     * @return list<string>
+     */
     private function prepareCmd(array $cmd): array
     {
         $class = new ReflectionClass($this->getQueue());
@@ -63,14 +73,7 @@ abstract class CliTestCase extends TestCase
             'queue' => $method->invoke($this->getQueue()),
         ];
 
-        array_walk(
-            $cmd,
-            static function (&$v) use ($replace) {
-                $v = strtr((string)$v, $replace);
-            }
-        );
-
-        return $cmd;
+        return array_map(static fn (int|string|null $arg): string => strtr((string) $arg, $replace), $cmd);
     }
 
     protected function tearDown(): void

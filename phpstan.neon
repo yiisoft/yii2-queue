@@ -1,6 +1,5 @@
 includes:
   - vendor/phpstan/phpstan-phpunit/extension.neon
-  - phpstan-baseline.neon
 parameters:
   phpVersion:
     min: 80300
@@ -11,6 +10,8 @@ parameters:
     - YII_DEBUG
   bootstrapFiles:
     - tests/bootstrap.php
+  stubFiles:
+    - support/phpstan/Migration.stub
   paths:
     - src
     - tests

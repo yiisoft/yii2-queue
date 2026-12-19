@@ -12,7 +12,6 @@ namespace tests\drivers\gearman;
 
 use tests\app\PriorityJob;
 use tests\drivers\CliTestCase;
-use Yii;
 use yii\queue\gearman\Queue;
 
 /**
@@ -47,6 +46,7 @@ final class QueueTest extends CliTestCase
     {
         $job = $this->createSimpleJob();
         $id = $this->getQueue()->push($job);
+        $this->assertNotNull($id);
         $isWaiting = $this->getQueue()->isWaiting($id);
         $this->runProcess(['php', 'yii', 'queue/run']);
         $isDone = $this->getQueue()->isDone($id);
@@ -66,7 +66,7 @@ final class QueueTest extends CliTestCase
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->gearmanQueue;
+        return $this->getQueueComponent('gearmanQueue', Queue::class);
     }
 
     public function setUp(): void

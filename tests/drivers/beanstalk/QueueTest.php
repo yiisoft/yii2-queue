@@ -44,6 +44,7 @@ final class QueueTest extends CliTestCase
     {
         $job = $this->createSimpleJob();
         $id = $this->getQueue()->push($job);
+        $this->assertNotNull($id);
         $isWaiting = $this->getQueue()->isWaiting($id);
         $this->runProcess(['php', 'yii', 'queue/run']);
         $isDone = $this->getQueue()->isDone($id);
@@ -286,6 +287,7 @@ final class QueueTest extends CliTestCase
         $queue = $this->getQueue();
         $jobId = $queue->push($this->createSimpleJob());
 
+        $this->assertNotNull($jobId);
         $this->assertTrue($queue->remove($jobId));
         $this->assertFalse($queue->remove('007'));
     }
@@ -316,7 +318,7 @@ final class QueueTest extends CliTestCase
 
     protected function getQueue(): Queue
     {
-        return Yii::$app->beanstalkQueue;
+        return $this->getQueueComponent('beanstalkQueue', Queue::class);
     }
 
     protected function tearDown(): void
@@ -372,6 +374,7 @@ final class QueueTest extends CliTestCase
      */
     protected function jobIsExists(int|string|null $id): bool
     {
+        $this->assertNotNull($id);
         $connection = Pheanstalk::create($this->getQueue()->host, $this->getQueue()->port);
         try {
             $connection->peek(new JobId($id));

@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 namespace yii\queue\gii;
 
+use RuntimeException;
 use Yii;
 use yii\base\BaseObject;
 use yii\gii\CodeFile;
@@ -79,6 +80,7 @@ class Generator extends BaseGenerator
 
     /**
      * @inheritdoc
+     * @return array<string, string>
      */
     public function hints(): array
     {
@@ -93,6 +95,7 @@ class Generator extends BaseGenerator
 
     /**
      * @inheritdoc
+     * @return array<int, string>
      */
     public function stickyAttributes(): array
     {
@@ -101,6 +104,7 @@ class Generator extends BaseGenerator
 
     /**
      * @inheritdoc
+     * @return list<string>
      */
     public function requiredTemplates(): array
     {
@@ -126,12 +130,13 @@ class Generator extends BaseGenerator
                 $params['interfaces'][] = '\\' . RetryableJobInterface::class;
             }
         }
-        $params['properties'] = array_unique(preg_split('/[\s,]+/', $this->properties, -1, PREG_SPLIT_NO_EMPTY));
+        $properties = preg_split('/[\s,]+/', $this->properties, -1, PREG_SPLIT_NO_EMPTY);
+        if ($properties === false) {
+            throw new RuntimeException('Unable to parse the job properties: ' . preg_last_error_msg());
+        }
+        $params['properties'] = array_unique($properties);
 
         $alias = Yii::getAlias('@' . str_replace('\\', '/', $this->ns));
-        if (false === $alias) {
-            return [];
-        }
         $jobFile = new CodeFile(
             $alias . '/' . $this->jobClass . '.php',
             $this->render('job.php', $params)
@@ -159,7 +164,7 @@ class Generator extends BaseGenerator
      */
     public function validateNamespace(string $attribute): void
     {
-        /** @psalm-var string $value */
+        /** @var string $value */
         $value = $this->$attribute;
         $value = ltrim($value, '\\');
         $path = Yii::getAlias('@' . str_replace('\\', '/', $value), false);

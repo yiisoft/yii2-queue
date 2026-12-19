@@ -38,6 +38,7 @@ class Behavior extends \yii\base\Behavior
 
     /**
      * @inheritdoc
+     * @return array<string, string|callable>
      */
     public function events(): array
     {

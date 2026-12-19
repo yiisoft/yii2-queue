@@ -44,6 +44,7 @@ class VerboseBehavior extends Behavior
 
     /**
      * @inheritdoc
+     * @return array<string, string|callable>
      */
     public function events(): array
     {

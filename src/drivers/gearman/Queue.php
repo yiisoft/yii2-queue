@@ -86,7 +86,7 @@ class Queue extends CliQueue
             return self::STATUS_WAITING;
         }
 
-        if ($status[0] && $status[1]) {
+        if ($status[0]) {
             return self::STATUS_RESERVED;
         }
 
