@@ -13,11 +13,10 @@ namespace tests\drivers\stomp;
 use Enqueue\Stomp\BufferedStompClient;
 use Enqueue\Stomp\ExtensionType;
 use Enqueue\Stomp\StompContext;
+use Enqueue\Stomp\StompDestination;
 use Enqueue\Stomp\StompMessage;
 use Interop\Queue\Consumer;
 use Interop\Queue\Producer;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
 use Yii;
@@ -40,11 +39,10 @@ final class QueueTest extends CliTestCase
         $this->assertSimpleJobDone($job);
     }
 
-    #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function testRetry(): void
     {
-        $producer = $this->getQueue();
+        Yii::$app?->trigger(Application::EVENT_AFTER_REQUEST);
+        $producer = clone $this->getQueue();
         $producer->queueName = 'retry-' . bin2hex(random_bytes(8));
         $queue = new Queue([
             'queueName' => $producer->queueName,
@@ -53,25 +51,34 @@ final class QueueTest extends CliTestCase
             'user' => $producer->user,
             'password' => $producer->password,
             'readTimeOut' => 500,
+            'sync' => true,
         ]);
-        Yii::$app?->trigger(Application::EVENT_AFTER_REQUEST);
         $job = new RetryJob(['uid' => uniqid('', true)]);
         $attempts = [];
-        $queue->on(Queue::EVENT_AFTER_ERROR, static function (ExecEvent $event) use (&$attempts): void {
+        $finished = false;
+        $queue->on(Queue::EVENT_AFTER_ERROR, static function (ExecEvent $event) use (&$attempts, &$finished): void {
             $attempts[] = $event->attempt;
+            $finished = !$event->retry;
         });
-        $queue->on(Queue::EVENT_WORKER_LOOP, static function (WorkerEvent $event) use ($producer, $job, &$attempts): void {
+        $queue->on(Queue::EVENT_WORKER_LOOP, static function (WorkerEvent $event) use ($producer, $job, &$finished): void {
             static $iteration = 0;
-            // Let the consumer subscribe before publishing the job.
-            if (++$iteration === 2) {
-                $producer->push($job);
-            } elseif (count($attempts) >= 2 || $iteration > 5) {
+            static $deadline = null;
+            if ($finished) {
+                // The worker has acknowledged the final attempt before starting this iteration.
                 $event->exitCode = 0;
+            } elseif (++$iteration === 2) {
+                // Let the consumer subscribe before publishing the job.
+                $producer->push($job);
+                $deadline = hrtime(true) + 15_000_000_000;
+            } elseif ($deadline !== null && hrtime(true) >= $deadline) {
+                self::fail('Timed out waiting for the STOMP retry to finish.');
             }
         });
         try {
             $this->createCommand($queue)->runAction('listen', [1]);
         } finally {
+            $queue->off(Queue::EVENT_WORKER_LOOP);
+            $queue->off(Queue::EVENT_AFTER_ERROR);
             Yii::$app?->trigger(Application::EVENT_AFTER_REQUEST);
         }
 
@@ -81,6 +88,11 @@ final class QueueTest extends CliTestCase
 
     public function testRunRedeliversMessageWithoutId(): void
     {
+        $queue = $this->createPartialMock(Queue::class, ['open']);
+        $queue->queueName = 'retry-test';
+        $destination = $this->callback(static fn (StompDestination $target): bool =>
+            $target->getQueueName() === '/queue/retry-test');
+
         $message = new StompMessage('payload');
         $message->setRedelivered(true);
         $consumer = $this->createMock(Consumer::class);
@@ -89,10 +101,11 @@ final class QueueTest extends CliTestCase
 
         $producer = $this->createMock(Producer::class);
         $producer->expects($this->once())->method('send')->with(
-            $this->anything(),
+            $destination,
             $this->callback(static fn (StompMessage $retry): bool =>
                 $retry->getBody() === 'payload'
                 && $retry->getMessageId() !== null
+                && !$retry->isRedelivered()
                 && $retry->getProperty(Queue::ATTEMPT) === 2)
         );
 
@@ -100,10 +113,9 @@ final class QueueTest extends CliTestCase
             ->setConstructorArgs([$this->createStub(BufferedStompClient::class), ExtensionType::ACTIVEMQ])
             ->onlyMethods(['createConsumer', 'createProducer'])
             ->getMock();
-        $context->expects($this->once())->method('createConsumer')->willReturn($consumer);
+        $context->expects($this->once())->method('createConsumer')->with($destination)->willReturn($consumer);
         $context->expects($this->once())->method('createProducer')->willReturn($producer);
 
-        $queue = $this->createPartialMock(Queue::class, ['open']);
         $queue->expects($this->atLeastOnce())->method('open')->willReturn($context);
         $this->createCommand($queue)->runAction('run');
     }
