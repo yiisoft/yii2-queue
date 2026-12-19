@@ -10,9 +10,12 @@ declare(strict_types=1);
 
 namespace tests\drivers\file;
 
+use tests\app\EnvironmentJob;
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
+use Yii;
 use yii\queue\cli\WorkerEvent;
+use yii\queue\file\Command;
 use yii\queue\file\Queue;
 use yii\queue\file\StatisticsProvider;
 
@@ -30,6 +33,31 @@ final class QueueTest extends CliTestCase
         $this->runProcess(['php', 'yii', 'queue/run']);
 
         $this->assertSimpleJobDone($job);
+    }
+
+    public function testIsolatedJobReceivesPhpOnlyEnvironmentVariable(): void
+    {
+        $app = Yii::$app;
+        $this->assertNotNull($app);
+        $queue = $this->getQueue();
+        $command = new Command('file-queue', $app, ['queue' => $queue]);
+        $name = uniqid('YII_QUEUE_TEST_', true);
+        $job = new EnvironmentJob(['uid' => $name]);
+        $queue->push($job);
+
+        // Set the variable in the worker itself so only the isolated job can read it via getenv().
+        $this->assertFalse(getenv($name));
+        $script = $_SERVER['SCRIPT_FILENAME'];
+        try {
+            $_SERVER['SCRIPT_FILENAME'] = __DIR__ . '/../../yii';
+            $_ENV[$name] = 'from-php';
+            $command->runAction('run');
+        } finally {
+            unset($_ENV[$name]);
+            $_SERVER['SCRIPT_FILENAME'] = $script;
+        }
+
+        $this->assertSame('from-php', file_get_contents($job->getFileName()));
     }
 
     public function testWorkerPidIsClearedWhenStartHandlerStopsWorker(): void
