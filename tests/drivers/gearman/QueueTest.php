@@ -52,6 +52,7 @@ final class QueueTest extends CliTestCase
     public function testStatus(): void
     {
         $queue = clone $this->getQueue();
+        $queue->channel = 'status-' . bin2hex(random_bytes(8));
         $id = $queue->push($this->createSimpleJob());
         $this->assertNotNull($id);
         $this->assertTrue($queue->isWaiting($id));
