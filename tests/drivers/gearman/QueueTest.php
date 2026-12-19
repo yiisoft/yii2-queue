@@ -10,8 +10,13 @@ declare(strict_types=1);
 
 namespace tests\drivers\gearman;
 
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use tests\app\PriorityJob;
 use tests\drivers\CliTestCase;
+use Yii;
+use yii\base\NotSupportedException;
+use yii\queue\cli\WorkerEvent;
+use yii\queue\gearman\Command;
 use yii\queue\gearman\Queue;
 
 /**
@@ -19,13 +24,15 @@ use yii\queue\gearman\Queue;
  *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */
+#[RequiresPhpExtension('gearman')]
 final class QueueTest extends CliTestCase
 {
     public function testRun(): void
     {
         $job = $this->createSimpleJob();
-        $this->getQueue()->push($job);
-        $this->runProcess(['php', 'yii', 'queue/run']);
+        $queue = $this->getQueue();
+        $queue->push($job);
+        $this->createCommand($queue)->runAction('run');
 
         $this->assertSimpleJobDone($job);
     }
@@ -44,15 +51,30 @@ final class QueueTest extends CliTestCase
 
     public function testStatus(): void
     {
-        $job = $this->createSimpleJob();
-        $id = $this->getQueue()->push($job);
+        $queue = clone $this->getQueue();
+        $queue->channel = 'status-' . bin2hex(random_bytes(8));
+        $id = $queue->push($this->createSimpleJob());
         $this->assertNotNull($id);
-        $isWaiting = $this->getQueue()->isWaiting($id);
-        $this->runProcess(['php', 'yii', 'queue/run']);
-        $isDone = $this->getQueue()->isDone($id);
+        $this->assertTrue($queue->isWaiting($id));
 
-        $this->assertTrue($isWaiting);
-        $this->assertTrue($isDone);
+        $reserved = false;
+        $queue->on(Queue::EVENT_BEFORE_EXEC, static function () use ($queue, $id, &$reserved): void {
+            $reserved = $queue->isReserved($id);
+        });
+        $queue->on(Queue::EVENT_WORKER_LOOP, static function (WorkerEvent $event): void {
+            static $iterations = 0;
+            $event->exitCode = ++$iterations > 1 ? 0 : null;
+        });
+        $this->createCommand($queue)->runAction('listen');
+
+        $this->assertTrue($reserved);
+        $this->assertTrue($queue->isDone($id));
+    }
+
+    public function testDelayIsNotSupported(): void
+    {
+        $this->expectException(NotSupportedException::class);
+        $this->getQueue()->delay(1)->push($this->createSimpleJob());
     }
 
     public function testListen(): void
@@ -64,17 +86,17 @@ final class QueueTest extends CliTestCase
         $this->assertSimpleJobDone($job);
     }
 
+    #[\Override]
     protected function getQueue(): Queue
     {
         return $this->getQueueComponent('gearmanQueue', Queue::class);
     }
 
-    public function setUp(): void
+    private function createCommand(Queue $queue): Command
     {
-        if (!defined('GEARMAN_SUCCESS')) {
-            $this->markTestSkipped('Gearman in not installed.');
-        }
+        $app = Yii::$app;
+        $this->assertNotNull($app);
 
-        parent::setUp();
+        return new Command('gearman-queue', $app, ['queue' => $queue, 'isolate' => false]);
     }
 }
