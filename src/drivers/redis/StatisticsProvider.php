@@ -52,7 +52,7 @@ class StatisticsProvider extends BaseObject implements
     public function getWaitingCount(): int
     {
         $prefix = $this->queue->channel;
-        return (int) $this->queue->redis->llen("$prefix.waiting");
+        return (int) $this->queue->resolveConnection()->llen("$prefix.waiting");
     }
 
     /**
@@ -61,7 +61,7 @@ class StatisticsProvider extends BaseObject implements
     public function getDelayedCount(): int
     {
         $prefix = $this->queue->channel;
-        return (int) $this->queue->redis->zcount("$prefix.delayed", '-inf', '+inf');
+        return (int) $this->queue->resolveConnection()->zcount("$prefix.delayed", '-inf', '+inf');
     }
 
     /**
@@ -70,7 +70,7 @@ class StatisticsProvider extends BaseObject implements
     public function getReservedCount(): int
     {
         $prefix = $this->queue->channel;
-        return (int) $this->queue->redis->zcount("$prefix.reserved", '-inf', '+inf');
+        return (int) $this->queue->resolveConnection()->zcount("$prefix.reserved", '-inf', '+inf');
     }
 
     /**
@@ -82,7 +82,7 @@ class StatisticsProvider extends BaseObject implements
         $waiting = $this->getWaitingCount();
         $delayed = $this->getDelayedCount();
         $reserved = $this->getReservedCount();
-        $total = (int) $this->queue->redis->get("$prefix.message_id");
+        $total = (int) $this->queue->resolveConnection()->get("$prefix.message_id");
         return $total - $waiting - $delayed - $reserved;
     }
 }

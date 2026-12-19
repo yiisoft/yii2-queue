@@ -106,6 +106,7 @@ class JsonSerializer extends BaseObject implements SerializerInterface
             $config[$property] = $this->fromArray($value);
         }
 
+        /** @var array{class: class-string, ...} $config */
         return Yii::createObject($config);
     }
 }

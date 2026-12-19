@@ -12,7 +12,9 @@ namespace yii\queue\debug;
 
 use Exception;
 use Yii;
+use yii\base\InvalidConfigException;
 use yii\base\NotSupportedException;
+use yii\base\View;
 use yii\base\ViewContextInterface;
 use yii\debug\Panel as BasePanel;
 use yii\helpers\VarDumper;
@@ -25,10 +27,13 @@ use yii\queue\Queue;
  *
  * @property-read string $viewPath The view path that may be prefixed to a relative view name.
  *
+ * @phpstan-type JobData array{sender?: string, id: int|string|null, ttr: int|null, delay: int, priority: int|string|null, class?: class-string, properties?: array<string, string>, data?: string, status?: string}
+ *
  * @author Roman Zhuravlev <zhuravljov@gmail.com>
  */
 class Panel extends BasePanel implements ViewContextInterface
 {
+    /** @var list<JobData> */
     private array $jobs = [];
 
     /**
@@ -52,12 +57,12 @@ class Panel extends BasePanel implements ViewContextInterface
 
     /**
      * @param PushEvent $event
-     * @return array
+     * @return JobData
      */
     protected function getPushData(PushEvent $event): array
     {
         $data = [];
-        foreach (Yii::$app->getComponents(false) as $id => $component) {
+        foreach (Yii::$app?->getComponents(false) ?? [] as $id => $component) {
             if ($component === $event->sender) {
                 $data['sender'] = $id;
                 break;
@@ -82,6 +87,7 @@ class Panel extends BasePanel implements ViewContextInterface
 
     /**
      * @inheritdoc
+     * @return array{jobs: list<JobData>}
      */
     public function save()
     {
@@ -101,10 +107,10 @@ class Panel extends BasePanel implements ViewContextInterface
      */
     public function getSummary(): string
     {
-        /** @psalm-var array{jobs: array} $this->data */
-        return Yii::$app->view->render('summary', [
+        $jobs = $this->getJobs();
+        return $this->getApplicationView()->render('summary', [
             'url' => $this->getUrl(),
-            'count' => isset($this->data['jobs']) ? count($this->data['jobs']) : 0,
+            'count' => count($jobs),
         ], $this);
     }
 
@@ -113,15 +119,12 @@ class Panel extends BasePanel implements ViewContextInterface
      */
     public function getDetail(): string
     {
-        /** @psalm-var array{jobs: array} $this->data */
-        $jobs = $this->data['jobs'] ?? [];
+        $jobs = $this->getJobs();
         foreach ($jobs as &$job) {
-            /** @psalm-var array{sender: string, id: string|int} $job */
             $job['status'] = 'unknown';
-            /** @var Queue $queue */
-            if ($queue = Yii::$app->get($job['sender'], false)) {
+            $queue = isset($job['sender']) ? Yii::$app?->get($job['sender'], false) : null;
+            if ($queue instanceof Queue && $job['id'] !== null) {
                 try {
-                    /** @psalm-var Queue $queue */
                     if ($queue->isWaiting($job['id'])) {
                         $job['status'] = 'waiting';
                     } elseif ($queue->isReserved($job['id'])) {
@@ -136,6 +139,24 @@ class Panel extends BasePanel implements ViewContextInterface
         }
         unset($job);
 
-        return Yii::$app->view->render('detail', compact('jobs'), $this);
+        return $this->getApplicationView()->render('detail', compact('jobs'), $this);
+    }
+
+    private function getApplicationView(): View
+    {
+        $app = Yii::$app;
+        if ($app === null) {
+            throw new InvalidConfigException('The queue debug panel requires a Yii application.');
+        }
+
+        return $app->getView();
+    }
+
+    /** @return list<JobData> */
+    private function getJobs(): array
+    {
+        /** @var array{jobs?: list<JobData>} $data */
+        $data = $this->data;
+        return $data['jobs'] ?? [];
     }
 }

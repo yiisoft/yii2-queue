@@ -13,6 +13,7 @@ namespace yii\queue\sync;
 use Yii;
 use yii\base\Application;
 use yii\base\InvalidArgumentException;
+use yii\base\InvalidConfigException;
 use yii\queue\Queue as BaseQueue;
 
 /**
@@ -27,7 +28,7 @@ class Queue extends BaseQueue
      */
     public bool $handle = false;
     /**
-     * @var array $payloads of payloads
+     * @var list<array{int, string}>
      */
     private array $payloads = [];
     /**
@@ -46,11 +47,17 @@ class Queue extends BaseQueue
     /**
      * @inheritdoc
      */
+    #[\Override]
     public function init(): void
     {
         parent::init();
         if ($this->handle) {
-            Yii::$app->on(Application::EVENT_AFTER_REQUEST, function () {
+            $app = Yii::$app;
+            if ($app === null) {
+                throw new InvalidConfigException('Automatic queue handling requires a Yii application.');
+            }
+
+            $app->on(Application::EVENT_AFTER_REQUEST, function () {
                 ob_start();
                 $this->run();
                 ob_end_clean();

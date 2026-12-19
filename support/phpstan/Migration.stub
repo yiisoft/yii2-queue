@@ -1,0 +1,13 @@
+<?php
+
+namespace yii\db;
+
+// Yii treats only an explicit false as failure. Successful migrations may return nothing.
+interface MigrationInterface
+{
+    /** @return bool|void */
+    public function up();
+
+    /** @return bool|void */
+    public function down();
+}

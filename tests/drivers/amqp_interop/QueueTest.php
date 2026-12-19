@@ -33,6 +33,7 @@ final class QueueTest extends AmqpTestCase
         $this->exchangeName = null;
         $this->queueName = null;
 
+        $this->assertNotNull(Yii::$app);
         $uniqRoutingKey = Yii::$app->security->generateRandomString(12);
         $message = new InteropAmqpMessage();
         $message->setRoutingKey($uniqRoutingKey);
@@ -112,6 +113,7 @@ final class QueueTest extends AmqpTestCase
     {
         $this->queueName = 'routing-key';
         $this->exchangeName = 'routing-key';
+        $this->assertNotNull(Yii::$app);
         $this->routingKey = Yii::$app->security->generateRandomString(10);
 
         $receivedRoutingKey = null;

@@ -20,6 +20,8 @@ use yii\queue\serializers\SerializerInterface;
 /**
  * SQS Queue.
  *
+ * @phpstan-import-type Message from Payload
+ *
  * @author Max Kozlovsky <kozlovskymaxim@gmail.com>
  * @author Manoj Malviya <manojm@girnarsoft.com>
  */
@@ -67,7 +69,7 @@ class Queue extends CliQueue
      */
     public string $commandClass = Command::class;
     /**
-     * Json serializer by default.
+     * @var SerializerInterface|array<string, mixed>|string Json serializer by default.
      * @inheritdoc
      */
     public string|array|SerializerInterface $serializer = JsonSerializer::class;
@@ -115,15 +117,20 @@ class Queue extends CliQueue
      */
     protected function reserve(int $timeout): ?Payload
     {
-        /** @var array{Messages: array} $response */
-        $response = $this->getClient()->receiveMessage([
+        $client = $this->getClient();
+        // Older SDK models only expose AttributeNames for system attributes.
+        $input = $client->getApi()->getOperation('ReceiveMessage')->getInput();
+        $attributeKey = $input->hasMember('MessageSystemAttributeNames') ? 'MessageSystemAttributeNames' : 'AttributeNames';
+        $command = $client->getCommand('ReceiveMessage', [
             'QueueUrl' => $this->url,
-            'AttributeNames' => ['ApproximateReceiveCount'],
+            $attributeKey => ['ApproximateReceiveCount'],
             'MessageAttributeNames' => ['TTR'],
             'MaxNumberOfMessages' => 1,
             'VisibilityTimeout' => $this->ttr,
             'WaitTimeSeconds' => $timeout,
-        ])->toArray();
+        ]);
+        /** @var array{Messages?: list<Message>} $response */
+        $response = $client->execute($command)->toArray();
 
         $payload = new Payload($response);
         if (empty($payload->messages)) {

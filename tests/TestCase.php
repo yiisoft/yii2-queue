@@ -10,6 +10,8 @@ declare(strict_types=1);
 
 namespace tests;
 
+use Yii;
+
 /**
  * Base Test Case.
  *
@@ -17,6 +19,19 @@ namespace tests;
  */
 abstract class TestCase extends \PHPUnit\Framework\TestCase
 {
+    protected function removeRuntimeFiles(string $pattern): void
+    {
+        $files = glob(Yii::getAlias('@runtime/' . $pattern));
+        if ($files === false) {
+            $this->fail("Cannot list runtime files matching $pattern.");
+        }
+        foreach ($files as $fileName) {
+            if (is_file($fileName)) {
+                unlink($fileName);
+            }
+        }
+    }
+
     protected function captureStdout(callable $callback): string
     {
         // Yii writes directly to STDOUT, bypassing PHP output buffering.
