@@ -8,7 +8,7 @@ Yii2 Queue Extension Change Log
 - Bug #603: Process remaining delayed jobs after removing the first one in the file driver (@s1lver)
 - Bug #603: Resolve DB connections and mutexes reconfigured after queue initialization (@s1lver)
 - Bug #603: Clear the worker PID when a start handler stops the worker (@s1lver)
-- Bug #: Report reserved file queue jobs separately from waiting and completed jobs and preserve the index when a job file cannot be read (@s1lver)
+- Bug #608: Report reserved file queue jobs separately from waiting and completed jobs and preserve the index when a job file cannot be read (@s1lver)
 - Enh #603: Improve type declarations and pass PHPStan level 8 without a baseline (@s1lver)
 - Enh #603: Raise the minimum required Yii version from 2.0.54 to 2.0.56 (@s1lver)
 
