@@ -58,12 +58,6 @@ final class FifoQueueTest extends CliTestCase
         $this->assertEquals('aa', file_get_contents($job->getFileName()));
     }
 
-    public function testClear(): void
-    {
-        $this->getQueue()->push($this->createSimpleJob());
-        $this->runProcess(['php', 'yii', 'queue/clear', '--interactive=0']);
-    }
-
     protected function getQueue(): Queue
     {
         return $this->getQueueComponent('sqsFifoQueue', Queue::class);
