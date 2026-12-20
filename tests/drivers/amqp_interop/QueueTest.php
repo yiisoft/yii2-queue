@@ -82,8 +82,12 @@ final class QueueTest extends AmqpTestCase
     public function testAfterRequestClosesContext(): void
     {
         $queue = $this->getQueue(true);
-        $context = $queue->getContext();
+        $context = $this->createMock(AmqpContext::class);
+        $context->expects($this->once())->method('close');
+        (new ReflectionProperty(Queue::class, 'context'))->setValue($queue, $context);
+
         Yii::$app?->trigger(Application::EVENT_AFTER_REQUEST);
+
         $this->assertNotSame($context, $queue->getContext());
     }
 
@@ -95,15 +99,24 @@ final class QueueTest extends AmqpTestCase
 
     public function testListenerAcknowledgesAndRetriesMessages(): void
     {
+        $messages = [];
+        foreach (['done', 'failed', 'redelivered'] as $id) {
+            $message = new InteropAmqpMessage($id, [Queue::TTR => 30, Queue::ATTEMPT => 2]);
+            $message->setMessageId($id);
+            $message->setRedelivered($id === 'redelivered');
+            $messages[] = $message;
+        }
+
+        $acknowledged = [];
         $consumer = $this->createMock(AmqpConsumer::class);
-        $consumer->expects($this->exactly(3))->method('acknowledge');
+        $consumer->expects($this->exactly(count($messages)))->method('acknowledge')
+            ->willReturnCallback(static function (AmqpMessage $message) use (&$acknowledged): void {
+                $acknowledged[] = $message;
+            });
         $subscription = $this->createMock(SubscriptionConsumer::class);
         $subscription->expects($this->once())->method('subscribe')->with($consumer, $this->isCallable())
-            ->willReturnCallback(static function (AmqpConsumer $consumer, callable $callback): void {
-                foreach (['done', 'failed', 'redelivered'] as $id) {
-                    $message = new InteropAmqpMessage($id, [Queue::TTR => 30, Queue::ATTEMPT => 2]);
-                    $message->setMessageId($id);
-                    $message->setRedelivered($id === 'redelivered');
+            ->willReturnCallback(static function (AmqpConsumer $consumer, callable $callback) use ($messages): void {
+                foreach ($messages as $message) {
                     $callback($message, $consumer);
                 }
             });
@@ -135,6 +148,7 @@ final class QueueTest extends AmqpTestCase
         };
         $queue->listen();
 
+        $this->assertSame($messages, $acknowledged);
         $this->assertSame([['done', 'done', 30, 2], ['failed', 'failed', 30, 2]], $handled);
         $this->assertSame(['failed', 'redelivered'], $retried);
     }
