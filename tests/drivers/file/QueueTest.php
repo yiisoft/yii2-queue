@@ -163,10 +163,18 @@ final class QueueTest extends CliTestCase
         $command->actionListen(0);
     }
 
-    public function testInvalidStatusId(): void
+    #[TestWith([0])]
+    #[TestWith(['1.5'])]
+    #[TestWith(['1e0'])]
+    #[TestWith(['9223372036854775808'])]
+    public function testInvalidStatusId(int|string $id): void
     {
+        $queue = $this->getQueue();
+        $this->assertSame(1, $queue->push($this->createSimpleJob()));
+        $this->assertTrue($queue->isWaiting('1'));
+
         $this->expectException(InvalidArgumentException::class);
-        $this->getQueue()->status(0);
+        $queue->status($id);
     }
 
     public function testPriorityIsNotSupported(): void
@@ -239,6 +247,50 @@ final class QueueTest extends CliTestCase
             FileSystemFailure::$operation = null;
             $this->assertSame(1, $queue->getStatisticsProvider()->getWaitingCount());
         }
+    }
+
+    #[TestWith(['remove'])]
+    #[TestWith(['clear'])]
+    #[TestWith(['reserve'])]
+    public function testConcurrentChangeDuringJobRead(string $operation): void
+    {
+        $queue = $this->getQueue();
+        $other = new Queue(['path' => $queue->path]);
+        $job = $this->createSimpleJob();
+        $id = $queue->push($job);
+        $this->assertIsInt($id);
+        $next = $this->createSimpleJob();
+
+        FileSystemFailure::$afterRead = function () use ($other, $operation, $id, $next): void {
+            FileSystemFailure::$afterRead = null;
+            // Fail immediately instead of blocking if the reader still holds the index lock.
+            $index = fopen("$other->path/index.data", 'r+');
+            $this->assertIsResource($index);
+            try {
+                $this->assertTrue(flock($index, LOCK_EX | LOCK_NB));
+            } finally {
+                fclose($index);
+            }
+
+            if ($operation === 'reserve') {
+                $other->messageHandler = static fn (): bool => false;
+                $other->run(false);
+            } elseif ($operation === 'remove') {
+                $this->assertTrue($other->remove($id));
+            } else {
+                $other->clear();
+            }
+            $other->push($next);
+        };
+        try {
+            $queue->run(false);
+        } finally {
+            FileSystemFailure::$afterRead = null;
+        }
+
+        $this->assertFileDoesNotExist($job->getFileName());
+        $this->assertFileExists($next->getFileName());
+        $this->assertSame($operation === 'reserve', $queue->isReserved($id));
     }
 
     public function testMissingJobCanBeRestored(): void
@@ -441,6 +493,19 @@ final class QueueTest extends CliTestCase
         $queue->run(false);
         $this->assertTrue($queue->isDone($id));
         $this->assertSame(1, $this->getStatistics()->getDoneCount());
+    }
+
+    public function testStatisticsProviderAllowsUntypedIndexOverride(): void
+    {
+        $provider = new class($this->getQueue()) extends StatisticsProvider {
+            #[\Override]
+            protected function getIndexData()
+            {
+                return ['lastId' => 3, 'reserved' => ['job1' => [1, 30, 1, 1]]];
+            }
+        };
+
+        $this->assertSame(2, $provider->getDoneCount());
     }
 
     public function testDoneCount(): void

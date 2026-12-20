@@ -106,18 +106,18 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     public function status($id): int
     {
-        if (!is_numeric($id) || $id <= 0) {
+        $jobId = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!is_numeric($id) || $jobId === false) {
             throw new InvalidArgumentException("Unknown message ID: $id.");
         }
 
-        $id = (int) $id;
         $data = $this->readIndex();
-        if (isset($data['reserved']["job$id"])) {
+        if (isset($data['reserved']["job$jobId"])) {
             return self::STATUS_RESERVED;
         }
         foreach (['waiting', 'delayed'] as $state) {
             foreach ($data[$state] ?? [] as $job) {
-                if ($job[0] === $id) {
+                if ($job[0] === $jobId) {
                     return self::STATUS_WAITING;
                 }
             }
@@ -204,41 +204,60 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     protected function reserve(): ?array
     {
-        return $this->touchIndex(function (array &$data): ?array {
-            if (!empty($data['reserved'])) {
-                foreach ($data['reserved'] as $key => $payload) {
-                    if ((int)$payload[1] + (int)$payload[3] < time()) {
-                        [$id, $ttr, $attempt] = $payload;
-                        $data['reserved'][$key][2] = ++$attempt;
-                        $data['reserved'][$key][3] = time();
-                        return [$id, $this->readMessage($id), $ttr, $attempt];
-                    }
+        while (($candidate = $this->nextJob($this->readIndex())) !== null) {
+            [$id] = $candidate;
+            $fileName = "$this->path/job$id.data";
+            $message = is_file($fileName) ? @file_get_contents($fileName) : false;
+
+            // Another worker may have reserved or removed the job while we read it.
+            $payload = $this->touchIndex(function (array &$data) use ($candidate, $message, $fileName): ?array {
+                if ($this->nextJob($data) !== $candidate) {
+                    return null;
                 }
+                if ($message === false) {
+                    throw new RuntimeException("Unable to read job file: $fileName");
+                }
+
+                [$id, $ttr, $attempt, $source] = $candidate;
+                if ($source !== 'reserved' && isset($data[$source])) {
+                    array_shift($data[$source]);
+                }
+                $data['reserved']["job$id"] = [$id, $ttr, $attempt, time()];
+                return [$id, $message, $ttr, $attempt];
+            });
+            if ($payload !== null) {
+                return $payload;
             }
-
-            $firstDelayed = empty($data['delayed']) ? null : reset($data['delayed']);
-            if ($firstDelayed && $firstDelayed[2] <= time()) {
-                [$id, $ttr] = array_shift($data['delayed']);
-            } elseif (!empty($data['waiting'])) {
-                [$id, $ttr] = array_shift($data['waiting']);
-            } else {
-                return null;
-            }
-
-            $data['reserved']["job$id"] = [$id, $ttr, 1, time()];
-            return [$id, $this->readMessage($id), $ttr, 1];
-        });
-    }
-
-    private function readMessage(int $id): string
-    {
-        $fileName = "$this->path/job$id.data";
-        $message = is_file($fileName) ? @file_get_contents($fileName) : false;
-        if ($message === false) {
-            throw new RuntimeException("Unable to read job file: $fileName");
         }
 
-        return $message;
+        return null;
+    }
+
+    /**
+     * @param IndexData $data
+     * @return array{int, int, int, 'reserved'|'delayed'|'waiting'}|null
+     */
+    private function nextJob(array $data): ?array
+    {
+        $now = time();
+        foreach ($data['reserved'] ?? [] as [$id, $ttr, $attempt, $reservedAt]) {
+            if ($reservedAt + $ttr < $now) {
+                return [$id, $ttr, $attempt + 1, 'reserved'];
+            }
+        }
+
+        if (!empty($data['delayed'])) {
+            [$id, $ttr, $readyAt] = $data['delayed'][array_key_first($data['delayed'])];
+            if ($readyAt <= $now) {
+                return [$id, $ttr, 1, 'delayed'];
+            }
+        }
+        if (!empty($data['waiting'])) {
+            [$id, $ttr] = $data['waiting'][array_key_first($data['waiting'])];
+            return [$id, $ttr, 1, 'waiting'];
+        }
+
+        return null;
     }
 
     /**

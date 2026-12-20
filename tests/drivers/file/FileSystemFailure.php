@@ -14,6 +14,7 @@ namespace yii\queue\file;
 final class FileSystemFailure
 {
     public static ?string $operation = null;
+    public static ?\Closure $afterRead = null;
 }
 
 /** @return list<string>|false */
@@ -35,4 +36,13 @@ function flock($stream, int $operation): bool
 function stream_get_contents($stream): string|false
 {
     return FileSystemFailure::$operation === 'stream_get_contents' ? false : \stream_get_contents($stream);
+}
+
+function file_get_contents(string $path): string|false
+{
+    $message = \file_get_contents($path);
+    if (FileSystemFailure::$afterRead !== null) {
+        (FileSystemFailure::$afterRead)();
+    }
+    return $message;
 }

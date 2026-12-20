@@ -85,7 +85,7 @@ class StatisticsProvider extends BaseObject implements
     }
 
     /** @return IndexData */
-    protected function getIndexData(): array
+    protected function getIndexData()
     {
         return $this->queue->readIndex();
     }
