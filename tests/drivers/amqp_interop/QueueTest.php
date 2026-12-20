@@ -10,12 +10,23 @@ declare(strict_types=1);
 
 namespace tests\drivers\amqp_interop;
 
+use Enqueue\AmqpBunny\AmqpContext as BunnyContext;
+use Enqueue\AmqpExt\AmqpContext as ExtContext;
+use Enqueue\AmqpLib\AmqpContext;
 use Interop\Amqp\AmqpConsumer;
 use Interop\Amqp\AmqpMessage;
 use Interop\Amqp\Impl\AmqpMessage as InteropAmqpMessage;
+use Interop\Amqp\AmqpQueue;
+use Interop\Queue\Context;
+use Interop\Queue\Producer;
+use Interop\Queue\SubscriptionConsumer;
+use LogicException;
+use ReflectionProperty;
 use tests\app\PriorityJob;
 use tests\app\RetryJob;
 use Yii;
+use yii\base\Application;
+use yii\base\NotSupportedException;
 use yii\queue\amqp_interop\Queue;
 
 /**
@@ -39,6 +50,93 @@ final class QueueTest extends AmqpTestCase
         $message->setRoutingKey($uniqRoutingKey);
 
         $this->assertSame($uniqRoutingKey, $message->getRoutingKey());
+    }
+
+    public function testDriverContexts(): void
+    {
+        foreach ([Queue::ENQUEUE_AMQP_EXT => ExtContext::class, Queue::ENQUEUE_AMQP_BUNNY => BunnyContext::class] as $driver => $class) {
+            $queue = clone $this->getQueue(true);
+            $queue->driver = $driver;
+            $queue->lazy = true;
+            $this->assertInstanceOf($class, $queue->getContext());
+        }
+    }
+
+    public function testUnsupportedDriver(): void
+    {
+        $queue = new Queue(['driver' => 'unknown']);
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The given driver "unknown" is not supported');
+        $queue->getContext();
+    }
+
+    public function testInvalidContext(): void
+    {
+        $queue = clone $this->getQueue(true);
+        (new ReflectionProperty(Queue::class, 'context'))->setValue($queue, $this->createStub(Context::class));
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Connection did not provide an AMQP context.');
+        $queue->getContext();
+    }
+
+    public function testAfterRequestClosesContext(): void
+    {
+        $queue = $this->getQueue(true);
+        $context = $queue->getContext();
+        Yii::$app?->trigger(Application::EVENT_AFTER_REQUEST);
+        $this->assertNotSame($context, $queue->getContext());
+    }
+
+    public function testStatusIsNotSupported(): void
+    {
+        $this->expectException(NotSupportedException::class);
+        $this->getQueue()->status('id');
+    }
+
+    public function testListenerAcknowledgesAndRetriesMessages(): void
+    {
+        $consumer = $this->createMock(AmqpConsumer::class);
+        $consumer->expects($this->exactly(3))->method('acknowledge');
+        $subscription = $this->createMock(SubscriptionConsumer::class);
+        $subscription->expects($this->once())->method('subscribe')->with($consumer, $this->isCallable())
+            ->willReturnCallback(static function (AmqpConsumer $consumer, callable $callback): void {
+                foreach (['done', 'failed', 'redelivered'] as $id) {
+                    $message = new InteropAmqpMessage($id, [Queue::TTR => 30, Queue::ATTEMPT => 2]);
+                    $message->setMessageId($id);
+                    $message->setRedelivered($id === 'redelivered');
+                    $callback($message, $consumer);
+                }
+            });
+        $subscription->expects($this->once())->method('consume');
+
+        $retried = [];
+        $producer = $this->createMock(Producer::class);
+        $producer->expects($this->exactly(2))->method('send')->willReturnCallback(
+            function (AmqpQueue $destination, AmqpMessage $message) use (&$retried): void {
+                $this->assertSame('retry-test', $destination->getQueueName());
+                $this->assertFalse($message->isRedelivered());
+                $this->assertSame(3, $message->getProperty(Queue::ATTEMPT));
+                $this->assertSame(30, $message->getProperty(Queue::TTR));
+                $retried[] = $message->getBody();
+            }
+        );
+        $context = $this->createPartialMock(AmqpContext::class, ['createConsumer', 'createSubscriptionConsumer', 'createProducer']);
+        $context->expects($this->once())->method('createConsumer')->willReturn($consumer);
+        $context->expects($this->once())->method('createSubscriptionConsumer')->willReturn($subscription);
+        $context->expects($this->exactly(2))->method('createProducer')->willReturn($producer);
+
+        $queue = $this->createPartialMock(Queue::class, ['open', 'setupBroker', 'getContext']);
+        $queue->expects($this->atLeastOnce())->method('getContext')->willReturn($context);
+        $queue->queueName = 'retry-test';
+        $handled = [];
+        $queue->messageHandler = static function (string $id, string $body, int $ttr, int $attempt) use (&$handled): bool {
+            $handled[] = [$id, $body, $ttr, $attempt];
+            return $id === 'done';
+        };
+        $queue->listen();
+
+        $this->assertSame([['done', 'done', 30, 2], ['failed', 'failed', 30, 2]], $handled);
+        $this->assertSame(['failed', 'redelivered'], $retried);
     }
 
     public function testListen(): void
@@ -73,15 +171,28 @@ final class QueueTest extends AmqpTestCase
 
     public function testPriority(): void
     {
-        $this->getQueue()->priority(3)->push(new PriorityJob(['number' => 1]));
-        $this->getQueue()->priority(1)->push(new PriorityJob(['number' => 5]));
-        $this->getQueue()->priority(2)->push(new PriorityJob(['number' => 3]));
-        $this->getQueue()->priority(2)->push(new PriorityJob(['number' => 4]));
-        $this->getQueue()->priority(3)->push(new PriorityJob(['number' => 2]));
-        $this->startProcess(['php', 'yii', 'queue/listen']);
-        sleep(3);
+        $queue = $this->getQueue(true);
+        $queue->queueName = $queue->exchangeName = 'priority-' . bin2hex(random_bytes(8));
+        $context = $queue->getContext();
+        $destination = $context->createQueue($queue->queueName);
 
-        $this->assertEquals('12345', file_get_contents(PriorityJob::getFileName()));
+        try {
+            $ids = [];
+            foreach ([1 => 3, 5 => 1, 3 => 2, 4 => 2, 2 => 3] as $number => $priority) {
+                $ids[$number] = $queue->priority($priority)->push(new PriorityJob(['number' => $number]));
+            }
+
+            $consumer = $context->createConsumer($destination);
+            foreach ([1, 2, 3, 4, 5] as $number) {
+                $message = $consumer->receive(5000);
+                $this->assertNotNull($message, "Timed out waiting for job $number.");
+                $this->assertSame($ids[$number], $message->getMessageId());
+                $consumer->acknowledge($message);
+            }
+        } finally {
+            $context->deleteQueue($destination);
+            $context->deleteTopic($context->createTopic($queue->exchangeName));
+        }
     }
 
     /**

@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 namespace tests\drivers\amqp_interop;
 
+use Closure;
 use Symfony\Component\Process\Exception\ProcessSignaledException;
 use Symfony\Component\Process\Process;
 use tests\TestCase;
@@ -101,6 +102,37 @@ final class CommandTest extends TestCase
 
         foreach (self::SIGNALS as $signal) {
             $this->assertIsCallable(pcntl_signal_get_handler($signal));
+        }
+    }
+
+    public function testListenAction(): void
+    {
+        $queue = $this->createMock(Queue::class);
+        $queue->expects($this->once())->method('listen');
+        $command = new Command('queue', new Module('test'), ['queue' => $queue]);
+
+        $command->runAction('listen');
+    }
+
+    public function testSignalHandlerForwardsSignalAndRestoresDefault(): void
+    {
+        $received = null;
+        pcntl_signal(SIGINT, static function (int $signal) use (&$received): void {
+            $received = $signal;
+        });
+        new Command('queue', new Module('test'), ['queue' => new Queue()]);
+        $handler = pcntl_signal_get_handler(SIGINT);
+        $this->assertInstanceOf(Closure::class, $handler);
+
+        // SIGCONT is safe to re-send in process. Termination is tested in a subprocess.
+        $previous = pcntl_signal_get_handler(SIGCONT);
+        try {
+            pcntl_signal(SIGCONT, SIG_IGN);
+            $handler(SIGCONT);
+            $this->assertSame(SIGCONT, $received);
+            $this->assertSame(SIG_DFL, pcntl_signal_get_handler(SIGCONT));
+        } finally {
+            pcntl_signal(SIGCONT, $previous);
         }
     }
 
