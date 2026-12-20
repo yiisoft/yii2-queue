@@ -5,7 +5,16 @@ defined('YII_ENV') or define('YII_ENV', 'test');
 // To exit with error code
 defined('YII_ENV_TEST') or define('YII_ENV_TEST', false);
 
-require(__DIR__ . '/../vendor/autoload.php');
+// react/promise 2.11 uses a deprecated case separator on PHP 8.5.
+set_error_handler(static function (int $level, string $message, string $file): bool {
+    return str_ends_with($file, 'react/promise/src/functions.php')
+        && str_starts_with($message, 'Case statements followed by a semicolon');
+}, E_DEPRECATED);
+try {
+    require(__DIR__ . '/../vendor/autoload.php');
+} finally {
+    restore_error_handler();
+}
 require(__DIR__ . '/../vendor/yiisoft/yii2/Yii.php');
 
 Yii::setAlias('@yii/queue', dirname(__DIR__) . '/src');

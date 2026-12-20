@@ -10,7 +10,6 @@ declare(strict_types=1);
 
 namespace yii\queue\file;
 
-use RuntimeException;
 use yii\base\BaseObject;
 use yii\queue\interfaces\DelayedCountInterface;
 use yii\queue\interfaces\DoneCountInterface;
@@ -82,21 +81,12 @@ class StatisticsProvider extends BaseObject implements
     {
         $data = $this->getIndexData();
         $total = $data['lastId'] ?? 0;
-        return $total - $this->getDelayedCount() - $this->getWaitingCount();
+        return $total - count($data['delayed'] ?? []) - count($data['waiting'] ?? []) - count($data['reserved'] ?? []);
     }
 
     /** @return IndexData */
-    protected function getIndexData()
+    protected function getIndexData(): array
     {
-        $fileName = $this->queue->path . '/index.data';
-        if (file_exists($fileName)) {
-            $content = file_get_contents($fileName);
-            if ($content === false) {
-                throw new RuntimeException("Unable to read index file: $fileName");
-            }
-            return $content === '' ? [] : call_user_func($this->queue->indexDeserializer, $content);
-        }
-
-        return [];
+        return $this->queue->readIndex();
     }
 }

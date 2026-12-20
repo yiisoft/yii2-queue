@@ -19,6 +19,17 @@ return [
 ];
 ```
 
+Job status and recovery
+-----------------------
+
+A job is waiting until a worker reserves it. Reserved jobs include jobs waiting for a retry
+after a failed attempt. They are excluded from the done count. Removing or clearing jobs
+still counts them as done.
+
+If a worker cannot read a job file, it throws a `RuntimeException` and leaves the index
+unchanged. Restore the file before restarting the worker, or use `yii queue/remove <id>`
+to discard the job if its file is lost. Otherwise the worker can encounter the same error again.
+
 Console
 -------
 

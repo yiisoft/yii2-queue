@@ -10,14 +10,26 @@ declare(strict_types=1);
 
 namespace tests\drivers\file;
 
+use PHPUnit\Framework\Attributes\TestWith;
+use RuntimeException;
 use tests\app\EnvironmentJob;
+use tests\app\PriorityJob;
 use tests\app\RetryJob;
 use tests\drivers\CliTestCase;
 use Yii;
+use yii\base\InvalidArgumentException;
+use yii\base\InvalidConfigException;
+use yii\base\NotSupportedException;
+use yii\console\Exception;
+use yii\helpers\FileHelper;
 use yii\queue\cli\WorkerEvent;
+use yii\queue\ExecEvent;
 use yii\queue\file\Command;
+use yii\queue\file\FileSystemFailure;
 use yii\queue\file\Queue;
 use yii\queue\file\StatisticsProvider;
+
+require_once __DIR__ . '/FileSystemFailure.php';
 
 /**
  * File Queue Test.
@@ -105,13 +117,175 @@ final class QueueTest extends CliTestCase
 
     public function testRetry(): void
     {
-        $this->startProcess(['php', 'yii', 'queue/listen', '1']);
+        $queue = clone $this->getQueue();
         $job = new RetryJob(['uid' => uniqid('', true)]);
-        $this->getQueue()->push($job);
-        sleep(6);
+        $id = $queue->push($job);
+        $this->assertIsInt($id);
+        $attempts = [];
+        $queue->on(Queue::EVENT_BEFORE_EXEC, static function (ExecEvent $event) use (&$attempts): void {
+            $attempts[] = [$event->attempt, time()];
+        });
+        $deadline = hrtime(true) + 10_000_000_000;
+        $queue->on(Queue::EVENT_WORKER_LOOP, static function (WorkerEvent $event) use ($queue, $id, $deadline): void {
+            if ($queue->isDone($id)) {
+                $event->exitCode = 0;
+            } elseif (hrtime(true) >= $deadline) {
+                self::fail('Timed out waiting for the file queue retry.');
+            }
+        });
+        $this->createCommand($queue)->actionListen(1);
 
+        $this->assertSame([1, 2], array_column($attempts, 0));
+        $this->assertGreaterThanOrEqual($job->getTtr(), $attempts[1][1] - $attempts[0][1]);
+        $this->assertSame('aa', file_get_contents($job->getFileName()));
+    }
+
+    public function testRetryInIsolatedWorker(): void
+    {
+        $queue = $this->getQueue();
+        $job = new RetryJob(['uid' => uniqid('', true)]);
+        $id = $queue->push($job);
+        $this->assertIsInt($id);
+        $worker = $this->startProcess(['php', 'yii', 'queue/listen', '1']);
+        $deadline = hrtime(true) + 10_000_000_000;
+        while (!$queue->isDone($id) && $worker->isRunning() && hrtime(true) < $deadline) {
+            usleep(50000);
+        }
+
+        $this->assertTrue($queue->isDone($id), $worker->getErrorOutput());
+        $this->assertSame('aa', file_get_contents($job->getFileName()));
+    }
+
+    public function testInvalidListenTimeout(): void
+    {
+        $command = $this->createCommand($this->getQueue());
+        $this->expectException(Exception::class);
+        $command->actionListen(0);
+    }
+
+    public function testInvalidStatusId(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->getQueue()->status(0);
+    }
+
+    public function testPriorityIsNotSupported(): void
+    {
+        $this->expectException(NotSupportedException::class);
+        $this->getQueue()->priority(1)->push($this->createSimpleJob());
+    }
+
+    public function testCreatesDirectoryAndSetsFileMode(): void
+    {
+        $path = $this->getQueue()->path . '/mode-' . bin2hex(random_bytes(6));
+        try {
+            $queue = new Queue(['path' => $path, 'fileMode' => 0600]);
+            $this->assertDirectoryExists($path);
+            $this->assertSame(0, $queue->getStatisticsProvider()->getDoneCount());
+            $id = $queue->push($this->createSimpleJob());
+            $this->assertSame(0600, fileperms("$path/index.data") & 0777);
+            $this->assertSame(0600, fileperms("$path/job$id.data") & 0777);
+        } finally {
+            FileHelper::removeDirectory($path);
+        }
+    }
+
+    public function testDelayedJobsAreSortedByTimeThenId(): void
+    {
+        $queue = $this->getQueue();
+        $later = $queue->delay(60)->push(new PriorityJob(['number' => 3]));
+        $this->assertIsInt($later);
+        $queue->delay(1)->push(new PriorityJob(['number' => 1]));
+        $queue->delay(1)->push(new PriorityJob(['number' => 2]));
+        sleep(1);
+        $queue->run(false);
+
+        $this->assertFileExists(PriorityJob::getFileName());
+        $this->assertSame('12', file_get_contents(PriorityJob::getFileName()));
+        $this->assertTrue($queue->isWaiting($later));
+        $this->assertSame(1, $this->getStatistics()->getDelayedCount());
+        $this->assertTrue($queue->remove($later));
+        $this->assertSame(0, $this->getStatistics()->getDelayedCount());
+    }
+
+    public function testIndexCannotBeOpenedForWriting(): void
+    {
+        $queue = $this->getQueue();
+        $path = "$queue->path/index.data";
+        mkdir($path);
+        try {
+            $this->expectException(InvalidConfigException::class);
+            $this->expectExceptionMessage("Unable to open index file: $path");
+            $queue->clear();
+        } finally {
+            rmdir($path);
+        }
+    }
+
+    /** @param class-string<\Throwable> $exception */
+    #[TestWith(['flock', 'Unable to flock index file', InvalidConfigException::class])]
+    #[TestWith(['stream_get_contents', 'Unable to read index file', RuntimeException::class])]
+    #[TestWith(['glob', 'Unable to list job files', RuntimeException::class])]
+    public function testClearReportsFileFailure(string $operation, string $message, string $exception): void
+    {
+        $queue = $this->getQueue();
+        $queue->push($this->createSimpleJob());
+        $this->expectException($exception);
+        $this->expectExceptionMessage($message);
+        FileSystemFailure::$operation = $operation;
+        try {
+            $queue->clear();
+        } finally {
+            FileSystemFailure::$operation = null;
+            $this->assertSame(1, $queue->getStatisticsProvider()->getWaitingCount());
+        }
+    }
+
+    public function testMissingJobCanBeRestored(): void
+    {
+        $queue = $this->getQueue();
+        $job = $this->createSimpleJob();
+        $id = $queue->push($job);
+        $this->assertIsInt($id);
+        $path = "$queue->path/job$id.data";
+        rename($path, "$path.bak");
+        try {
+            $queue->run(false);
+            $this->fail('A missing job must be reported.');
+        } catch (RuntimeException $error) {
+            $this->assertSame("Unable to read job file: $path", $error->getMessage());
+        }
+
+        $this->assertTrue($queue->isWaiting($id));
+        $this->assertSame(0, $this->getStatistics()->getReservedCount());
+        $this->assertSame(0, $this->getStatistics()->getDoneCount());
+        rename("$path.bak", $path);
+        $queue->run(false);
         $this->assertFileExists($job->getFileName());
-        $this->assertEquals('aa', file_get_contents($job->getFileName()));
+        $this->assertTrue($queue->isDone($id));
+    }
+
+    public function testRemoveMissingJob(): void
+    {
+        $queue = $this->getQueue();
+        $id = $queue->push($this->createSimpleJob());
+        $this->assertIsInt($id);
+        unlink("$queue->path/job$id.data");
+        $this->assertTrue($queue->remove($id));
+        $this->assertSame(0, $this->getStatistics()->getWaitingCount());
+    }
+
+    public function testStatisticsReportIndexReadFailure(): void
+    {
+        $this->getQueue()->push($this->createSimpleJob());
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Unable to read index file');
+        FileSystemFailure::$operation = 'stream_get_contents';
+        try {
+            $this->getStatistics()->getWaitingCount();
+        } finally {
+            FileSystemFailure::$operation = null;
+        }
     }
 
     public function testClear(): void
@@ -123,7 +297,7 @@ final class QueueTest extends CliTestCase
         $this->assertEquals(1, $this->getStatistics()->getWaitingCount());
         $this->assertEquals(1, $this->getStatistics()->getDelayedCount());
 
-        $queue->clear();
+        $this->createCommand($queue)->actionClear();
 
         $this->assertEmpty(glob($queue->path . '/job*.data'));
         $indexFile = $queue->path . '/index.data';
@@ -151,7 +325,7 @@ final class QueueTest extends CliTestCase
         $firstId = $queue->push($this->createSimpleJob());
         $this->assertIsInt($firstId);
 
-        $queue->clear();
+        $this->runProcess(['php', 'yii', 'queue/clear', '--interactive=0']);
 
         $secondId = $queue->push($this->createSimpleJob());
         $this->assertIsInt($secondId);
@@ -184,11 +358,42 @@ final class QueueTest extends CliTestCase
 
     public function testRemove(): void
     {
-        $id = $this->getQueue()->push($this->createSimpleJob());
-        $this->assertFileExists($this->getQueue()->path . "/job$id.data");
-        $this->runProcess(['php', 'yii', 'queue/remove', $id]);
+        $queue = $this->getQueue();
+        $command = $this->createCommand($queue);
+        $id = $queue->push($this->createSimpleJob());
+        $this->assertIsInt($id);
+        $command->actionRemove($id);
+        $this->assertFileDoesNotExist("$queue->path/job$id.data");
+        $this->assertSame(0, $this->getStatistics()->getWaitingCount());
 
-        $this->assertFileDoesNotExist($this->getQueue()->path . "/job$id.data");
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('The job is not found.');
+        $command->actionRemove($id);
+    }
+
+    public function testRemoveReservedJob(): void
+    {
+        $queue = $this->getQueue();
+        $first = $queue->push($this->createSimpleJob());
+        $second = $queue->push($this->createSimpleJob());
+        $this->assertIsInt($first);
+        $this->assertIsInt($second);
+        $queue->messageHandler = function (): bool {
+            static $calls = 0;
+            $this->assertLessThanOrEqual(2, ++$calls);
+            return false;
+        };
+        $queue->run(false);
+
+        $this->assertSame(2, $this->getStatistics()->getReservedCount());
+        $this->assertSame(0, $this->getStatistics()->getDoneCount());
+        $this->assertTrue($queue->remove($second));
+        $this->assertSame(1, $this->getStatistics()->getReservedCount());
+        $this->assertTrue($queue->isReserved($first));
+        $this->assertFileExists("$queue->path/job$first.data");
+        $this->assertFileDoesNotExist("$queue->path/job$second.data");
+        $this->assertFalse($queue->remove($second));
+        $this->assertTrue($queue->remove($first));
     }
 
     public function testRunAfterRemovingFirstDelayedJob(): void
@@ -199,7 +404,7 @@ final class QueueTest extends CliTestCase
         $job = $this->createSimpleJob();
         $queue->delay(1)->push($job);
 
-        $this->assertTrue($queue->remove($removedId));
+        $this->runProcess(['php', 'yii', 'queue/remove', $removedId]);
         sleep(1);
         $queue->run(false);
 
@@ -222,26 +427,38 @@ final class QueueTest extends CliTestCase
 
     public function testReservedCount(): void
     {
-        $this->getQueue()->messageHandler = function () {
-            $this->assertEquals(1, $this->getStatistics()->getReservedCount());
+        $queue = $this->getQueue();
+        $queue->messageHandler = function (int $id) use ($queue): bool {
+            $this->assertTrue($queue->isReserved($id));
+            $this->assertFalse($queue->isWaiting($id));
+            $this->assertSame(1, $this->getStatistics()->getReservedCount());
+            $this->assertSame(0, $this->getStatistics()->getDoneCount());
             return true;
         };
 
-        $this->getQueue()->push($this->createSimpleJob());
-        $this->getQueue()->run(false);
+        $id = $queue->push($this->createSimpleJob());
+        $this->assertIsInt($id);
+        $queue->run(false);
+        $this->assertTrue($queue->isDone($id));
+        $this->assertSame(1, $this->getStatistics()->getDoneCount());
     }
 
     public function testDoneCount(): void
     {
-        $this->startProcess(['php', 'yii', 'queue/listen', '1']);
-        $job = $this->createSimpleJob();
-        $this->getQueue()->push($job);
-
-        $this->assertSimpleJobDone($job);
-
-        $this->assertEquals(1, $this->getStatistics()->getDoneCount());
+        $this->getQueue()->push($this->createSimpleJob());
+        $this->runProcess(['php', 'yii', 'queue/run']);
+        $this->assertSame(1, $this->getStatistics()->getDoneCount());
     }
 
+    private function createCommand(Queue $queue): Command
+    {
+        $app = Yii::$app;
+        $this->assertNotNull($app);
+
+        return new Command('file-queue', $app, ['queue' => $queue, 'interactive' => false]);
+    }
+
+    #[\Override]
     protected function getQueue(): Queue
     {
         return $this->getQueueComponent('fileQueue', Queue::class);
