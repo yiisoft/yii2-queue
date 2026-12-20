@@ -10,6 +10,8 @@ declare(strict_types=1);
 
 namespace tests\drivers\sqs;
 
+use Aws\MockHandler;
+use Aws\Result;
 use Aws\Sqs\SqsClient;
 use PHPUnit\Framework\Attributes\TestWith;
 use tests\app\RetryJob;
@@ -61,7 +63,18 @@ final class QueueTest extends CliTestCase
 
     public function testRetry(): void
     {
-        $queue = clone $this->getQueue();
+        [$queue, $client] = $this->createQueueWithClient($this->getQueue());
+        $name = 'yii2-queue-retry-' . bin2hex(random_bytes(12));
+        $queue->url = $client->createQueue(['QueueName' => $name])['QueueUrl'];
+        try {
+            $this->assertRetry($queue);
+        } finally {
+            $client->deleteQueue(['QueueUrl' => $queue->url]);
+        }
+    }
+
+    private function assertRetry(Queue $queue): void
+    {
         $job = new RetryJob(['uid' => uniqid('', true)]);
         $id = $queue->push($job);
         $this->assertNotNull($id);
@@ -86,17 +99,28 @@ final class QueueTest extends CliTestCase
         $this->assertSame('aa', file_get_contents($job->getFileName()));
     }
 
-    public function testClear(): void
+    #[TestWith(['jobs'])]
+    #[TestWith(['jobs.fifo'])]
+    public function testClear(string $name): void
     {
-        $queue = $this->getQueue();
-        $job = $this->createSimpleJob();
-        $queue->push($job);
+        $handler = new MockHandler([new Result()]);
+        $client = new SqsClient([
+            'region' => 'us-east-1',
+            'version' => 'latest',
+            'credentials' => false,
+            'handler' => $handler,
+        ]);
+        $queue = $this->createPartialMock(Queue::class, ['getClient']);
+        $queue->expects($this->once())->method('getClient')->willReturn($client);
+        $url = "https://sqs.us-east-1.amazonaws.com/000000000000/$name";
+        $queue->url = $url;
         $command = $this->createCommand($queue);
 
         $output = $this->captureStdout($command->actionClear(...));
+
+        $this->assertSame('PurgeQueue', $handler->getLastCommand()->getName());
+        $this->assertSame($url, $handler->getLastCommand()['QueueUrl']);
         $this->assertSame("Queue has been cleared.\n", $output);
-        $command->runAction('run');
-        $this->assertFileDoesNotExist($job->getFileName());
     }
 
     #[TestWith([0])]
@@ -132,7 +156,31 @@ final class QueueTest extends CliTestCase
 
     public function testClientWithoutExplicitCredentials(): void
     {
-        $queue = new class(['region' => 'us-east-1']) extends Queue {
+        $key = getenv('AWS_ACCESS_KEY_ID');
+        $secret = getenv('AWS_SECRET_ACCESS_KEY');
+        try {
+            putenv('AWS_ACCESS_KEY_ID=test-key');
+            putenv('AWS_SECRET_ACCESS_KEY=test-secret');
+            [, $client] = $this->createQueueWithClient();
+            $credentials = $client->getCredentials()->wait();
+            $this->assertSame('test-key', $credentials->getAccessKeyId());
+            $this->assertSame('test-secret', $credentials->getSecretKey());
+        } finally {
+            putenv($key === false ? 'AWS_ACCESS_KEY_ID' : "AWS_ACCESS_KEY_ID=$key");
+            putenv($secret === false ? 'AWS_SECRET_ACCESS_KEY' : "AWS_SECRET_ACCESS_KEY=$secret");
+        }
+    }
+
+    /** @return array{Queue, SqsClient} */
+    private function createQueueWithClient(?Queue $config = null): array
+    {
+        $options = [
+            'region' => $config->region ?? 'us-east-1',
+            'endpoint' => $config?->endpoint,
+            'key' => $config?->key,
+            'secret' => $config?->secret,
+        ];
+        $queue = new class($options) extends Queue {
             #[\Override]
             public function getClient(): SqsClient
             {
@@ -140,18 +188,7 @@ final class QueueTest extends CliTestCase
             }
         };
 
-        $key = getenv('AWS_ACCESS_KEY_ID');
-        $secret = getenv('AWS_SECRET_ACCESS_KEY');
-        try {
-            putenv('AWS_ACCESS_KEY_ID=test-key');
-            putenv('AWS_SECRET_ACCESS_KEY=test-secret');
-            $credentials = $queue->getClient()->getCredentials()->wait();
-            $this->assertSame('test-key', $credentials->getAccessKeyId());
-            $this->assertSame('test-secret', $credentials->getSecretKey());
-        } finally {
-            putenv($key === false ? 'AWS_ACCESS_KEY_ID' : "AWS_ACCESS_KEY_ID=$key");
-            putenv($secret === false ? 'AWS_SECRET_ACCESS_KEY' : "AWS_SECRET_ACCESS_KEY=$secret");
-        }
+        return [$queue, $queue->getClient()];
     }
 
     private function createCommand(Queue $queue): Command
