@@ -106,12 +106,21 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     public function status($id): int
     {
-        if (!is_numeric($id) || $id <= 0) {
+        $jobId = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!is_numeric($id) || $jobId === false) {
             throw new InvalidArgumentException("Unknown message ID: $id.");
         }
 
-        if (file_exists("$this->path/job$id.data")) {
-            return self::STATUS_WAITING;
+        $data = $this->readIndex();
+        if (isset($data['reserved']["job$jobId"])) {
+            return self::STATUS_RESERVED;
+        }
+        foreach (['waiting', 'delayed'] as $state) {
+            foreach ($data[$state] ?? [] as $job) {
+                if ($job[0] === $jobId) {
+                    return self::STATUS_WAITING;
+                }
+            }
         }
 
         return self::STATUS_DONE;
@@ -180,7 +189,7 @@ class Queue extends CliQueue implements StatisticsProviderInterface
                     }
                 }
             }
-            if ($removed) {
+            if ($removed && file_exists("$this->path/job$id.data")) {
                 unlink("$this->path/job$id.data");
             }
         });
@@ -195,42 +204,60 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      */
     protected function reserve(): ?array
     {
-        $reservation = $this->touchIndex(function (array &$data): ?array {
-            if (!empty($data['reserved'])) {
-                foreach ($data['reserved'] as $key => $payload) {
-                    if ((int)$payload[1] + (int)$payload[3] < time()) {
-                        [$id, $ttr, $attempt] = $payload;
-                        $data['reserved'][$key][2] = ++$attempt;
-                        $data['reserved'][$key][3] = time();
-                        return [$id, $ttr, $attempt];
-                    }
+        while (($candidate = $this->nextJob($this->readIndex())) !== null) {
+            [$id] = $candidate;
+            $fileName = "$this->path/job$id.data";
+            $message = is_file($fileName) ? @file_get_contents($fileName) : false;
+
+            // Another worker may have reserved or removed the job while we read it.
+            $payload = $this->touchIndex(function (array &$data) use ($candidate, $message, $fileName): ?array {
+                if ($this->nextJob($data) !== $candidate) {
+                    return null;
                 }
+                if ($message === false) {
+                    throw new RuntimeException("Unable to read job file: $fileName");
+                }
+
+                [$id, $ttr, $attempt, $source] = $candidate;
+                if ($source !== 'reserved' && isset($data[$source])) {
+                    array_shift($data[$source]);
+                }
+                $data['reserved']["job$id"] = [$id, $ttr, $attempt, time()];
+                return [$id, $message, $ttr, $attempt];
+            });
+            if ($payload !== null) {
+                return $payload;
             }
-
-            $firstDelayed = empty($data['delayed']) ? null : reset($data['delayed']);
-            if ($firstDelayed && $firstDelayed[2] <= time()) {
-                [$id, $ttr] = array_shift($data['delayed']);
-            } elseif (!empty($data['waiting'])) {
-                [$id, $ttr] = array_shift($data['waiting']);
-            } else {
-                return null;
-            }
-
-            $data['reserved']["job$id"] = [$id, $ttr, 1, time()];
-            return [$id, $ttr, 1];
-        });
-
-        if ($reservation === null) {
-            return null;
         }
 
-        [$id, $ttr, $attempt] = $reservation;
-        $message = file_get_contents("$this->path/job$id.data");
-        if ($message === false) {
-            throw new RuntimeException("Unable to read job file: $this->path/job$id.data");
+        return null;
+    }
+
+    /**
+     * @param IndexData $data
+     * @return array{int, int, int, 'reserved'|'delayed'|'waiting'}|null
+     */
+    private function nextJob(array $data): ?array
+    {
+        $now = time();
+        foreach ($data['reserved'] ?? [] as [$id, $ttr, $attempt, $reservedAt]) {
+            if ($reservedAt + $ttr < $now) {
+                return [$id, $ttr, $attempt + 1, 'reserved'];
+            }
         }
 
-        return [$id, $message, $ttr, $attempt];
+        if (!empty($data['delayed'])) {
+            [$id, $ttr, $readyAt] = $data['delayed'][array_key_first($data['delayed'])];
+            if ($readyAt <= $now) {
+                return [$id, $ttr, 1, 'delayed'];
+            }
+        }
+        if (!empty($data['waiting'])) {
+            [$id, $ttr] = $data['waiting'][array_key_first($data['waiting'])];
+            return [$id, $ttr, 1, 'waiting'];
+        }
+
+        return null;
     }
 
     /**
@@ -281,24 +308,24 @@ class Queue extends CliQueue implements StatisticsProviderInterface
                 $data['waiting'][] = [$id, $ttr, 0];
             } else {
                 $data['delayed'][] = [$id, $ttr, time() + $delay];
-                usort($data['delayed'], static function (array $a, array $b) {
-                    if ($a[2] < $b[2]) {
-                        return -1;
-                    }
-                    if ($a[2] > $b[2]) {
-                        return 1;
-                    }
-                    if ($a[0] < $b[0]) {
-                        return -1;
-                    }
-                    if ($a[0] > $b[0]) {
-                        return 1;
-                    }
-                    return 0;
-                });
+                usort($data['delayed'], static fn (array $a, array $b): int =>
+                    ($a[2] <=> $b[2]) ?: ($a[0] <=> $b[0]));
             }
             return $id;
         });
+    }
+
+    /**
+     * @internal
+     * @return IndexData
+     */
+    public function readIndex(): array
+    {
+        if (!file_exists("$this->path/index.data")) {
+            return [];
+        }
+
+        return $this->touchIndex(static fn (array $data): array => $data, true);
     }
 
     /**
@@ -307,28 +334,31 @@ class Queue extends CliQueue implements StatisticsProviderInterface
      * @return T
      * @throws InvalidConfigException
      */
-    private function touchIndex(callable $callback): mixed
+    private function touchIndex(callable $callback, bool $readOnly = false): mixed
     {
         $fileName = "$this->path/index.data";
         $isNew = !file_exists($fileName);
-        touch($fileName);
-        if ($isNew && $this->fileMode !== null) {
-            chmod($fileName, $this->fileMode);
-        }
-        if (($file = fopen($fileName, 'rb+')) === false) {
+        $file = is_dir($fileName) ? false : @fopen($fileName, $readOnly ? 'rb' : 'c+b');
+        if ($file === false) {
             throw new InvalidConfigException("Unable to open index file: $fileName");
         }
-        if (!flock($file, LOCK_EX)) {
-            fclose($file);
-            throw new InvalidConfigException("Unable to flock index file: $fileName");
-        }
         try {
-            $content = stream_get_contents($file);
+            if (!@flock($file, $readOnly ? LOCK_SH : LOCK_EX)) {
+                throw new InvalidConfigException("Unable to flock index file: $fileName");
+            }
+            if ($isNew && $this->fileMode !== null) {
+                chmod($fileName, $this->fileMode);
+            }
+            $content = @stream_get_contents($file);
             if ($content === false) {
                 throw new RuntimeException("Unable to read index file: $fileName");
             }
             $data = $content === '' ? [] : call_user_func($this->indexDeserializer, $content);
             $result = $callback($data);
+            if ($readOnly) {
+                return $result;
+            }
+
             /** @var string $newContent */
             $newContent = call_user_func($this->indexSerializer, $data);
             if ($newContent !== $content) {
@@ -340,7 +370,6 @@ class Queue extends CliQueue implements StatisticsProviderInterface
 
             return $result;
         } finally {
-            flock($file, LOCK_UN);
             fclose($file);
         }
     }
