@@ -27,5 +27,5 @@ updates:
           - "*"
     ignore:
       - dependency-name: "phpunit/phpunit"
-        update-types: ["version-update:semver-major"]
+        versions: [ ">=13.0.0" ]
     versioning-strategy: increase-if-necessary
