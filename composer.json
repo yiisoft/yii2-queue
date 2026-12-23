@@ -25,7 +25,7 @@
         "phpunit/phpunit": "^12.5.0",
         "yiisoft/yii2-redis": "~2.1.0",
         "yiisoft/yii2-debug": "~2.1.0",
-        "yiisoft/yii2-gii": "~2.2.0",
+        "yiisoft/yii2-gii": "~2.3.0",
         "php-amqplib/php-amqplib": "^3.0.0",
         "enqueue/amqp-lib": "^0.10.0",
         "enqueue/amqp-bunny": "^0.10.0",
